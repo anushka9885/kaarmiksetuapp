@@ -1,0 +1,10 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "com.anushka.kaamsetu",
+    "sha256_cert_fingerprints": [
+      "76:5D:2F:C6:FC:29:16:60:A1:01:8F:1A:43:11:5F:2D:C0:66:00:31:23:55:A3:12:A3:46:9C:57:C9:B2:F1:F5"
+    ]
+  }
+}]

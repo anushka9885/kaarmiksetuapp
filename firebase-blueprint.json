@@ -1,0 +1,206 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Non-PII user profile and worker directory details stored per authenticated Firebase user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth user UID matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the worker or customer.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "description": "Account role chosen during registration.",
+          "enum": ["worker", "customer"],
+          "maxLength": 16
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Optional profile avatar URL.",
+          "maxLength": 500
+        },
+        "skill": {
+          "type": "string",
+          "description": "Worker trade or skill list.",
+          "maxLength": 200
+        },
+        "location": {
+          "type": "string",
+          "description": "Worker city or service area.",
+          "maxLength": 120
+        },
+        "experience": {
+          "type": "number",
+          "description": "Years of work experience (0-80)."
+        },
+        "description": {
+          "type": "string",
+          "description": "Short worker bio or service description.",
+          "maxLength": 1000
+        },
+        "status": {
+          "type": "string",
+          "description": "Current worker availability.",
+          "enum": ["available", "busy", "offline"],
+          "maxLength": 16
+        },
+        "phone": {
+          "type": "string",
+          "description": "Worker business contact phone number displayed to authenticated customers for calling (workers only).",
+          "maxLength": 20
+        },
+        "profileCompleted": {
+          "type": "boolean",
+          "description": "Whether worker profile setup has been completed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["uid", "name", "role", "profileCompleted", "createdAt", "updatedAt"]
+    },
+    "UserPrivateContact": {
+      "title": "UserPrivateContact",
+      "description": "Isolated PII contact information (email and phone) accessible only to the owning user or an admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth user UID matching parent userId.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified user email address.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "phone": {
+          "type": "string",
+          "description": "Normalized customer or worker phone number.",
+          "maxLength": 20
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Read-only marker document granting administrator privileges.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Admin user UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Direct chat message exchanged between customer and worker, carrying sender display identity and optional callback phone strictly for the message participants.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique message ID matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "description": "Firebase Auth UID or sender ID matching authenticated user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "receiverId": {
+          "type": "string",
+          "description": "Recipient worker or customer ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "text": {
+          "type": "string",
+          "description": "Message body.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Sender display name for participant rendering.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "senderPhone": {
+          "type": "string",
+          "description": "Optional sender phone number for direct participant calling.",
+          "maxLength": 20
+        },
+        "senderAvatar": {
+          "type": "string",
+          "description": "Optional sender avatar URL.",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["id", "senderId", "receiverId", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Non-PII user profiles; completed worker profiles may be listed by authenticated users."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateContact" },
+      "description": "PII contact subcollection isolated strictly to the owning user or verified admins."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Server-managed admin access list; client writes forbidden."
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Direct chat messages readable only by sender, receiver, or admin."
+    }
+  }
+}

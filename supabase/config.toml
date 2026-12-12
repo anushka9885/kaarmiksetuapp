@@ -1,0 +1,4 @@
+project_id = "reidcgidciocesbbpkyi"
+
+[functions.work-assistant]
+verify_jwt = false
