@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { collection, doc, getDoc, getDocs, limit, query } from "firebase/firestore";
 import { supabase } from "@/integrations/supabase/client";
-import { auth, db } from "@/lib/firebase";
 import { checkCurrentUserIsAdmin } from "@/lib/adminService";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTheme } from "@/contexts/ThemeContext";
@@ -83,6 +81,7 @@ export default function AdminDashboard() {
   const { theme, toggleTheme } = useTheme();
 
   const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
+  const [needsSupabaseSession, setNeedsSupabaseSession] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const [stats, setStats] = useState<Stats | null>(null);
@@ -136,6 +135,17 @@ export default function AdminDashboard() {
   }, [user?.id]);
 
   const loadAll = async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.user) {
+      setNeedsSupabaseSession(true);
+      setStats(null);
+      setUsers([]);
+      setJobs([]);
+      setReports([]);
+      return;
+    }
+
+    setNeedsSupabaseSession(false);
     const [statsRes, usersRes, jobsRes, reportsRes] = await Promise.all([
       supabase.rpc("admin_get_stats"),
       supabase.from("profiles").select("user_id, name, email, role, avatar_url, blocked, created_at, last_seen").order("created_at", { ascending: false }),
@@ -143,52 +153,7 @@ export default function AdminDashboard() {
       supabase.from("job_reports").select("*").order("created_at", { ascending: false }),
     ]);
 
-    const profileMap = new Map<string, ProfileRow>();
-    for (const p of (usersRes.data || []) as ProfileRow[]) {
-      profileMap.set(p.user_id, p);
-    }
-
-    // Merge live Firestore users when authenticated via Firebase Admin session
-    if (auth.currentUser) {
-      try {
-        const snap = await getDocs(query(collection(db, "users"), limit(100)));
-        await Promise.all(
-          snap.docs.map(async (docSnap) => {
-            const data = docSnap.data() as Record<string, unknown>;
-            const uid = docSnap.id;
-            let email = "";
-            try {
-              const contactSnap = await getDoc(doc(db, "users", uid, "private", "contact"));
-              if (contactSnap.exists()) {
-                const contactData = contactSnap.data() as Record<string, unknown>;
-                if (typeof contactData.email === "string") email = contactData.email;
-              }
-            } catch {
-              // Ignore if contact subdocument is absent
-            }
-            const createdRaw = data.createdAt as { toDate?: () => Date } | undefined;
-            const updatedRaw = data.updatedAt as { toDate?: () => Date } | undefined;
-            const createdIso = createdRaw?.toDate ? createdRaw.toDate().toISOString() : new Date().toISOString();
-            const updatedIso = updatedRaw?.toDate ? updatedRaw.toDate().toISOString() : createdIso;
-            const existing = profileMap.get(uid);
-            profileMap.set(uid, {
-              user_id: uid,
-              name: typeof data.name === "string" && data.name ? data.name : existing?.name || "User",
-              email: email || existing?.email || "",
-              role: typeof data.role === "string" ? data.role : existing?.role || "customer",
-              avatar_url: typeof data.avatarUrl === "string" ? data.avatarUrl : existing?.avatar_url ?? null,
-              blocked: existing?.blocked ?? false,
-              created_at: existing?.created_at || createdIso,
-              last_seen: existing?.last_seen || updatedIso,
-            });
-          })
-        );
-      } catch (err) {
-        console.warn("Could not load Firestore users for admin view:", err);
-      }
-    }
-
-    const profiles = Array.from(profileMap.values());
+    const profiles = (usersRes.data || []) as ProfileRow[];
     setUsers(profiles);
 
     const nameMap = new Map(profiles.map(p => [p.user_id, p.name]));
@@ -209,12 +174,7 @@ export default function AdminDashboard() {
 
     const rpcStats = statsRes.data as unknown as Stats | null;
     if (rpcStats) {
-      setStats({
-        ...rpcStats,
-        total_users: Math.max(rpcStats.total_users, profiles.length),
-        total_workers: Math.max(rpcStats.total_workers, profiles.filter(p => p.role === "worker").length),
-        total_customers: Math.max(rpcStats.total_customers, profiles.filter(p => p.role === "customer").length),
-      });
+      setStats(rpcStats);
     } else {
       setStats({
         total_users: profiles.length,
@@ -342,6 +302,29 @@ export default function AdminDashboard() {
           <h2 className="font-heading font-bold text-foreground mb-2">Access Denied</h2>
           <p className="text-sm text-muted-foreground mb-4">You don't have admin privileges.</p>
           <Button onClick={() => navigate("/")} variant="outline" className="w-full">Go Home</Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (needsSupabaseSession) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background p-6">
+        <div className="glass-card rounded-2xl p-8 text-center max-w-md space-y-4">
+          <Lock className="w-10 h-10 text-primary mx-auto" />
+          <h2 className="font-heading font-bold text-foreground">Admin Email Sign-In Required</h2>
+          <p className="text-sm text-muted-foreground">
+            To view and manage all users, workers, customers, and jobs from the unified database, please sign in with your admin email and password.
+          </p>
+          <Button
+            onClick={async () => {
+              await logout();
+              navigate("/auth/signin", { replace: true });
+            }}
+            className="w-full gradient-primary text-primary-foreground"
+          >
+            Sign In with Admin Email & Password
+          </Button>
         </div>
       </div>
     );

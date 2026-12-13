@@ -1,5 +1,4 @@
 export const DESIGNATED_ADMIN_EMAILS: readonly string[] = [
-  "anushka2cse1.gdg@gmail.com",
   "maruthianushkabonam@gmail.com",
 ];
 
@@ -22,10 +21,10 @@ export interface AdminAccessSignals {
 
 /**
  * Evaluates whether an authenticated user may access the Admin Dashboard.
- * Requires either:
+ * Grants access when the user has:
  * 1. An explicit server-verified Supabase `admin` role (`has_role`),
  * 2. A trusted Firestore `/admins/{uid}` marker document, or
- * 3. A verified Firebase Auth email (`email_verified === true`) in the designated admin allowlist.
+ * 3. A verified Firebase Auth email (`email_verified === true`) matching the designated admin email.
  */
 export function canAccessAdminDashboard(signals: AdminAccessSignals): boolean {
   if (signals.supabaseHasAdminRole) return true;

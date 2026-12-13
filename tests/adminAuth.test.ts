@@ -13,18 +13,30 @@ test("normalizeEmail trims whitespace and lowercases safely", () => {
   assert.equal(normalizeEmail(undefined), "");
 });
 
-test("isDesignatedAdminEmail allows designated admin emails case-insensitively", () => {
+test("isDesignatedAdminEmail allows only maruthianushkabonam@gmail.com case-insensitively", () => {
   assert.equal(isDesignatedAdminEmail("maruthianushkabonam@gmail.com"), true);
   assert.equal(isDesignatedAdminEmail("  MARUTHIANUSHKABONAM@GMAIL.COM  "), true);
-  assert.equal(isDesignatedAdminEmail("anushka2cse1.gdg@gmail.com"), true);
 });
 
-test("isDesignatedAdminEmail rejects non-admin and lookalike emails", () => {
+test("isDesignatedAdminEmail rejects worker account anushka2cse1.gdg@gmail.com and other non-admin emails", () => {
+  assert.equal(isDesignatedAdminEmail("anushka2cse1.gdg@gmail.com"), false);
   assert.equal(isDesignatedAdminEmail("not-maruthianushkabonam@gmail.com"), false);
   assert.equal(isDesignatedAdminEmail("maruthianushkabonam@gmail.com.evil.com"), false);
   assert.equal(isDesignatedAdminEmail("customer@example.com"), false);
   assert.equal(isDesignatedAdminEmail(""), false);
   assert.equal(isDesignatedAdminEmail(null), false);
+});
+
+test("canAccessAdminDashboard denies worker anushka2cse1.gdg@gmail.com even when email is verified", () => {
+  assert.equal(
+    canAccessAdminDashboard({
+      supabaseHasAdminRole: false,
+      firebaseAdminDocExists: false,
+      firebaseEmail: "anushka2cse1.gdg@gmail.com",
+      firebaseEmailVerified: true,
+    }),
+    false
+  );
 });
 
 test("canAccessAdminDashboard grants access for verified designated Firebase admin", () => {
@@ -85,7 +97,7 @@ test("canAccessAdminDashboard denies regular verified non-admin user", () => {
   );
 });
 
-test("resolvePostAuthRoute prioritizes admin dashboard over worker/customer roles", () => {
+test("resolvePostAuthRoute routes non-admin worker to worker dashboard and admin to admin dashboard", () => {
   assert.equal(resolvePostAuthRoute({ isAdmin: true, userRole: "customer" }), "/admin/dashboard");
   assert.equal(resolvePostAuthRoute({ isAdmin: true, userRole: "worker" }), "/admin/dashboard");
   assert.equal(resolvePostAuthRoute({ isAdmin: false, userRole: "worker" }), "/worker/dashboard");
