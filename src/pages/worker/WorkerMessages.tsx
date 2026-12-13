@@ -7,11 +7,13 @@ import { isSupabaseConfigured, supabase } from "@/integrations/supabase/client";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { ArrowLeft, Send, CheckCheck, Search, Phone } from "lucide-react";
+import { ArrowLeft, Send, CheckCheck, Search, Phone, CheckCircle2, Star } from "lucide-react";
 import type { ChatMessage } from "@/contexts/RequestContext";
 import { getMessageSeenKey, markSeen } from "@/lib/unread";
 import { fetchConnectedCustomerPhones, initiateCustomerCall, resolveCustomerPhone } from "@/lib/customerPhone";
 import { fetchAllMessagesForUser, subscribeFirestoreMessagesForUser } from "@/lib/firestoreMessages";
+import { getWorkHistoryForWorker } from "@/lib/workHistory";
+import { parseWorkStatusEvent } from "@/lib/workStatusEvents";
 import {
   buildWorkerContactsFromData,
   isPlaceholderCustomerName,
@@ -54,11 +56,16 @@ const WorkerMessages = () => {
       fetchAllMessagesForUser(user.id),
     ]);
 
+    const directHistory = getWorkHistoryForWorker(user.id);
+
     const partnerIds = new Set<string>();
     for (const r of reqs) {
       if ((r.status === "accepted" || r.status === "completed") && r.customerId && r.customerId !== user.id) {
         partnerIds.add(r.customerId);
       }
+    }
+    for (const h of directHistory) {
+      if (h.customerId && h.customerId !== user.id) partnerIds.add(h.customerId);
     }
     for (const m of allMsgs) {
       const pid = m.senderId === user.id ? m.receiverId : m.senderId;
@@ -95,6 +102,7 @@ const WorkerMessages = () => {
     const sorted = buildWorkerContactsFromData({
       workerId: user.id,
       requests: reqs,
+      workHistory: directHistory,
       messages: allMsgs.map((m) => ({
         id: m.id,
         senderId: m.senderId,
@@ -366,6 +374,24 @@ const WorkerMessages = () => {
               {conversation.map((m, idx) => {
                 const isMine = m.senderId === user?.id;
                 const showTime = idx === 0 || conversation[idx - 1]?.senderId !== m.senderId;
+                const statusEvent = parseWorkStatusEvent(m.text);
+                if (statusEvent) {
+                  return (
+                    <div key={m.id} className="flex justify-center my-2">
+                      <div className="inline-flex flex-col items-center gap-1 px-3.5 py-2 rounded-2xl bg-card border border-border shadow-sm text-xs text-foreground max-w-[85%] text-center">
+                        <div className="flex items-center gap-1.5 font-medium">
+                          {statusEvent.type === "completed" ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          ) : (
+                            <Star className="w-4 h-4 fill-warning text-warning shrink-0" />
+                          )}
+                          <span>{statusEvent.displayText}</span>
+                        </div>
+                        <span className="text-[10px] text-muted-foreground">{formatTime(m.timestamp)}</span>
+                      </div>
+                    </div>
+                  );
+                }
                 const incomingSenderLabel =
                   (!isPlaceholderCustomerName(m.senderName) ? m.senderName : undefined) ||
                   (!isPlaceholderCustomerName(selectedName) ? selectedName : undefined) ||

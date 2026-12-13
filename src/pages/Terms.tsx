@@ -174,10 +174,10 @@ export default function Terms() {
                 </div>
               </div>
               <a 
-                href="mailto:kaamsetu.support@gmail.com" 
+                href="mailto:kaarmiksetu.support@gmail.com" 
                 className="bg-primary text-primary-foreground px-6 py-2 rounded-full font-medium hover:bg-primary/90 transition-colors"
               >
-                kaamsetu.support@gmail.com
+                kaarmiksetu.support@gmail.com
               </a>
             </CardContent>
           </Card>

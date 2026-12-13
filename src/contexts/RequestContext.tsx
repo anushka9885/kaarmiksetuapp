@@ -10,6 +10,7 @@ import {
   fetchFirestoreMessagesForUser,
   saveFirestoreMessage,
 } from "@/lib/firestoreMessages";
+import { saveFirestoreNotificationForRecipient } from "@/lib/notifications";
 import { auth } from "@/lib/firebase";
 
 export type RequestStatus = "pending" | "accepted" | "in_progress" | "rejected" | "completed";
@@ -130,6 +131,13 @@ export function RequestProvider({ children }: { children: React.ReactNode }) {
         senderName: msg.senderName,
         senderPhone: msg.senderPhone,
         senderAvatar: msg.senderAvatar,
+      });
+      await saveFirestoreNotificationForRecipient({
+        id,
+        receiverId: msg.receiverId,
+        senderId: msg.senderId,
+        senderName: msg.senderName,
+        text: msg.text,
       });
     }
 

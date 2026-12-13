@@ -11,6 +11,7 @@ import { motion } from "framer-motion";
 import { toast } from "sonner";
 import LanguageSelector from "@/components/LanguageSelector";
 import ChangePasswordDialog from "@/components/ChangePasswordDialog";
+import CustomerAndroidBottomNav from "@/components/customer/CustomerAndroidBottomNav";
 import { validateIndianMobile } from "@/lib/phoneValidation";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -108,22 +109,22 @@ export default function CustomerSettings() {
           <h1 className="font-heading font-bold text-foreground text-lg">{t("common.settings")}</h1>
         </div>
       </header>
-      <main className="max-w-2xl mx-auto p-4 space-y-4">
+      <main className="max-w-2xl mx-auto p-4 pb-24 space-y-4">
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
           className="glass-card rounded-2xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="font-heading font-semibold text-foreground text-base">Account Profile</h2>
+              <h2 className="font-heading font-semibold text-foreground text-base">{t("settings.accountProfile")}</h2>
               <p className="text-xs text-muted-foreground">{user?.email}</p>
             </div>
-            <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-primary/10 text-primary capitalize">
-              {user?.role || "Customer"}
+            <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-primary/10 text-primary">
+              {user?.role === "worker" ? t("common.worker") : t("common.customer")}
             </span>
           </div>
 
           <form onSubmit={handleSaveName} className="space-y-2 pt-1">
             <Label htmlFor="customer-name" className="text-xs font-medium block">
-              Display Name
+              {t("settings.displayName")}
             </Label>
             <div className="flex gap-2">
               <Input
@@ -134,7 +135,7 @@ export default function CustomerSettings() {
                   setDisplayName(e.target.value);
                   if (nameError) setNameError("");
                 }}
-                placeholder="Your full name"
+                placeholder={t("auth.fullName")}
                 maxLength={100}
                 className={nameError ? "border-destructive focus-visible:ring-destructive" : ""}
               />
@@ -149,7 +150,7 @@ export default function CustomerSettings() {
                 ) : (
                   <>
                     <Save className="w-4 h-4" />
-                    <span>Save</span>
+                    <span>{t("common.save")}</span>
                   </>
                 )}
               </Button>
@@ -162,15 +163,15 @@ export default function CustomerSettings() {
               <Label htmlFor="customer-phone" className="text-xs font-medium flex items-center justify-between mb-1">
                 <span className="flex items-center gap-1.5">
                   <Phone className="w-3.5 h-3.5 text-primary" />
-                  Mobile Number
+                  {t("settings.mobileNumber")}
                 </span>
                 {user?.phone ? (
                   <span className="text-[11px] text-green-600 dark:text-green-400 font-medium flex items-center gap-1">
-                    <Check className="w-3 h-3" /> Saved
+                    <Check className="w-3 h-3" /> {t("common.saved")}
                   </span>
                 ) : (
                   <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium flex items-center gap-1">
-                    <AlertCircle className="w-3 h-3" /> Action required
+                    <AlertCircle className="w-3 h-3" /> {t("settings.actionRequired")}
                   </span>
                 )}
               </Label>
@@ -184,7 +185,7 @@ export default function CustomerSettings() {
                     setPhone(e.target.value);
                     if (phoneError) setPhoneError("");
                   }}
-                  placeholder="e.g. 98765 43210 or +91 9876543210"
+                  placeholder="98765 43210 / +91 9876543210"
                   className={phoneError ? "border-destructive focus-visible:ring-destructive" : ""}
                 />
                 <Button
@@ -197,7 +198,7 @@ export default function CustomerSettings() {
                   ) : (
                     <>
                       <Save className="w-4 h-4" />
-                      <span>Save</span>
+                      <span>{t("common.save")}</span>
                     </>
                   )}
                 </Button>
@@ -206,7 +207,7 @@ export default function CustomerSettings() {
                 <p className="text-xs text-destructive mt-1">{phoneError}</p>
               ) : (
                 <p className="text-[11px] text-muted-foreground mt-1">
-                  A valid phone number is required for worker callbacks after your request is accepted.
+                  {t("settings.phoneCallbackHelper")}
                 </p>
               )}
             </div>
@@ -225,19 +226,19 @@ export default function CustomerSettings() {
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.07 }}
           className="glass-card rounded-2xl p-2">
           <button onClick={() => navigate("/customer/saved")} className="w-full flex items-center gap-3 px-3 py-3 rounded-lg hover:bg-muted text-left">
-            <Heart className="w-4 h-4 text-primary" /><span className="flex-1 text-sm font-medium text-foreground">Saved Workers</span>
+            <Heart className="w-4 h-4 text-primary" /><span className="flex-1 text-sm font-medium text-foreground">{t("common.savedWorkers")}</span>
           </button>
           <button onClick={() => navigate("/privacy")} className="w-full flex items-center gap-3 px-3 py-3 rounded-lg hover:bg-muted text-left">
-            <Shield className="w-4 h-4 text-muted-foreground" /><span className="flex-1 text-sm font-medium text-foreground">Privacy Policy</span>
+            <Shield className="w-4 h-4 text-muted-foreground" /><span className="flex-1 text-sm font-medium text-foreground">{t("auth.privacyPolicy")}</span>
           </button>
           <button onClick={() => navigate("/terms")} className="w-full flex items-center gap-3 px-3 py-3 rounded-lg hover:bg-muted text-left">
-            <FileText className="w-4 h-4 text-muted-foreground" /><span className="flex-1 text-sm font-medium text-foreground">Terms & Conditions</span>
+            <FileText className="w-4 h-4 text-muted-foreground" /><span className="flex-1 text-sm font-medium text-foreground">{t("auth.termsConditions")}</span>
           </button>
         </motion.div>
 
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}
           className="glass-card rounded-2xl p-5 border-destructive/30">
-          <h3 className="font-heading font-semibold text-destructive mb-2 text-sm">Danger Zone</h3>
+          <h3 className="font-heading font-semibold text-destructive mb-2 text-sm">{t("settings.dangerZone")}</h3>
           <p className="text-xs text-muted-foreground mb-3">{t("settings.deleteConfirm")}</p>
           <AlertDialog>
             <AlertDialogTrigger asChild>
@@ -261,6 +262,7 @@ export default function CustomerSettings() {
           </AlertDialog>
         </motion.div>
       </main>
+      <CustomerAndroidBottomNav />
     </div>
   );
 }

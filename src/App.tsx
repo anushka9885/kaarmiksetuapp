@@ -25,12 +25,14 @@ import WorkerCalls from "./pages/worker/WorkerCalls";
 import WorkerMessages from "./pages/worker/WorkerMessages";
 import WorkerHistory from "./pages/worker/WorkerHistory";
 import WorkerContacts from "./pages/worker/WorkerContacts";
+import WorkerSettings from "./pages/worker/WorkerSettings";
 import CustomerDashboard from "./pages/customer/CustomerDashboard";
 import VisitWorkerProfile from "./pages/customer/VisitWorkerProfile";
 import CustomerMessages from "./pages/customer/CustomerMessages";
 import CustomerHistory from "./pages/customer/CustomerHistory";
 import CustomerContacts from "./pages/customer/CustomerContacts";
 import CustomerSettings from "./pages/customer/CustomerSettings";
+import CustomerProfile from "./pages/customer/CustomerProfile";
 import CustomerCalls from "./pages/customer/CustomerCalls";
 import CustomerSavedWorkers from "./pages/customer/CustomerSavedWorkers";
 import AdminDashboard from "./pages/admin/AdminDashboard";
@@ -66,6 +68,7 @@ const AppRoutes = () => (
     <Route path="/worker/messages" element={<ProtectedRoute role="worker"><WorkerMessages /></ProtectedRoute>} />
     <Route path="/worker/history" element={<ProtectedRoute role="worker"><WorkerHistory /></ProtectedRoute>} />
     <Route path="/worker/contacts" element={<ProtectedRoute role="worker"><WorkerContacts /></ProtectedRoute>} />
+    <Route path="/worker/settings" element={<ProtectedRoute role="worker"><WorkerSettings /></ProtectedRoute>} />
 
     {/* Customer routes */}
     <Route path="/customer/dashboard" element={<ProtectedRoute role="customer"><CustomerDashboard /></ProtectedRoute>} />
@@ -74,6 +77,7 @@ const AppRoutes = () => (
     <Route path="/customer/history" element={<ProtectedRoute role="customer"><CustomerHistory /></ProtectedRoute>} />
     <Route path="/customer/contacts" element={<ProtectedRoute role="customer"><CustomerContacts /></ProtectedRoute>} />
     <Route path="/customer/settings" element={<ProtectedRoute role="customer"><CustomerSettings /></ProtectedRoute>} />
+    <Route path="/customer/profile" element={<ProtectedRoute role="customer"><CustomerProfile /></ProtectedRoute>} />
     <Route path="/customer/calls" element={<ProtectedRoute role="customer"><CustomerCalls /></ProtectedRoute>} />
     <Route path="/customer/saved" element={<ProtectedRoute role="customer"><CustomerSavedWorkers /></ProtectedRoute>} />
 

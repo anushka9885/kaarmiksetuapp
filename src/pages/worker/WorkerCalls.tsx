@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useRequests } from "@/contexts/RequestContext";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Phone, PhoneOff, Wrench, MessageSquare, Calendar } from "lucide-react";
@@ -13,6 +14,7 @@ import { fetchAllMessagesForUser } from "@/lib/firestoreMessages";
 import { buildWorkerContactsFromData } from "@/lib/workerMessageContacts";
 import { parseBookingSchedule } from "@/lib/bookingSchedule";
 import { Badge } from "@/components/ui/badge";
+import WorkerAndroidBottomNav from "@/components/worker/WorkerAndroidBottomNav";
 
 interface ConnectedCustomer {
   customerId: string;
@@ -31,6 +33,7 @@ const WorkerCalls = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { getRequestsForUser } = useRequests();
+  const { t } = useLanguage();
   const [contacts, setContacts] = useState<ConnectedCustomer[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -136,22 +139,22 @@ const WorkerCalls = () => {
           <Button variant="ghost" size="icon" onClick={() => navigate("/worker/dashboard")}>
             <ArrowLeft className="w-5 h-5" />
           </Button>
-          <h1 className="font-heading font-bold text-foreground">Calls</h1>
+          <h1 className="font-heading font-bold text-foreground">{t("common.calls")}</h1>
         </div>
       </header>
-      <main className="max-w-2xl mx-auto p-4 space-y-3">
+      <main className="max-w-2xl mx-auto p-4 pb-24 space-y-3">
         <p className="text-xs text-muted-foreground px-1">
-          Call customers who messaged or booked you directly.
+          {t("calls.workerSubtitle")}
         </p>
 
         {loading ? (
-          <p className="text-center text-muted-foreground py-12">Loading...</p>
+          <p className="text-center text-muted-foreground py-12">{t("common.loading")}</p>
         ) : contacts.length === 0 ? (
           <div className="glass-card rounded-2xl p-10 text-center">
             <PhoneOff className="w-10 h-10 text-muted-foreground mx-auto mb-2" />
-            <p className="font-medium text-foreground">No connected customers</p>
+            <p className="font-medium text-foreground">{t("calls.noCustomers")}</p>
             <p className="text-sm text-muted-foreground">
-              Customers who message you will appear here with a call option.
+              {t("calls.noCustomersSub")}
             </p>
           </div>
         ) : (
@@ -201,15 +204,15 @@ const WorkerCalls = () => {
                     onClick={() => navigate(`/worker/messages?user=${c.customerId}`)}
                     className="gap-1.5"
                   >
-                    <MessageSquare className="w-4 h-4" /> Message
+                    <MessageSquare className="w-4 h-4" /> {t("common.message")}
                   </Button>
                   <Button
                     size="sm"
                     className="gap-2 bg-green-600 hover:bg-green-700 text-white"
                     onClick={() => handleCallCustomer(c)}
-                    title={canCall ? `Call ${c.customerName}` : "Customer phone not available"}
+                    title={canCall ? `${t("common.call")} ${c.customerName}` : t("calls.callCustomer")}
                   >
-                    <Phone className="w-4 h-4" /> Call Customer
+                    <Phone className="w-4 h-4" /> {t("calls.callCustomer")}
                   </Button>
                 </div>
               </motion.div>
@@ -217,6 +220,7 @@ const WorkerCalls = () => {
           })
         )}
       </main>
+      <WorkerAndroidBottomNav />
     </div>
   );
 };

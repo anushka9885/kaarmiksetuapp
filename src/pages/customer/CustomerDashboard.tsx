@@ -9,16 +9,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import {
-  Menu, Sun, Moon, Bell, Users, LogOut,
+  Menu, Sun, Moon, Users, LogOut,
   Search, MapPin, Star, ArrowRight, MessageSquare,
   Settings, Phone, Heart, Shield, FileText, X, Wrench, History
 } from "lucide-react";
-import {
-  Popover, PopoverContent, PopoverTrigger
-} from "@/components/ui/popover";
 import { motion } from "framer-motion";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import CustomerAssistantChat from "@/components/CustomerAssistantChat";
+import CustomerAndroidBottomNav from "@/components/customer/CustomerAndroidBottomNav";
+import NotificationsPopover from "@/components/NotificationsPopover";
 import { useLastSeen } from "@/hooks/useLastSeen";
 import { countUnreadItems, getMessageSeenKey, markSeen, readSeenAt } from "@/lib/unread";
 import { getCombinedSkillOptions, useSkillCategories } from "@/lib/skillCategories";
@@ -26,21 +25,24 @@ import { parseWorkSkills, WorkSkillIcon } from "@/lib/workSymbols";
 import { recordCallHistory } from "@/lib/recentContacts";
 import { formatTelLink } from "@/lib/customerPhone";
 import { fetchAllMessagesForUser, subscribeFirestoreMessagesForUser } from "@/lib/firestoreMessages";
+import {
+  applyNotificationDeletion,
+  buildAllNotificationsFromMessages,
+  type UserNotificationItem,
+} from "@/lib/notificationModel";
+import {
+  fetchFirestoreDeletedNotificationIds,
+  fetchFirestoreNotifications,
+  permanentlyDeleteNotifications,
+  subscribeFirestoreNotificationsForUser,
+} from "@/lib/notifications";
 import { auth } from "@/lib/firebase";
 import { toast } from "sonner";
-
-interface RecentMessage {
-  id: string;
-  senderId: string;
-  senderName: string;
-  text: string;
-  timestamp: Date;
-}
 
 const CustomerDashboard = () => {
   const { user, logout, getAllWorkers } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const { t } = useLanguage();
+  const { t, tSkill } = useLanguage();
   const navigate = useNavigate();
   useLastSeen();
   const adminCats = useSkillCategories();
@@ -53,51 +55,64 @@ const CustomerDashboard = () => {
     const workerDefinedSkills = allWorkers.flatMap((w) => parseWorkSkills(w.skill));
     return getCombinedSkillOptions(adminCats, workerDefinedSkills);
   }, [adminCats, allWorkers]);
-  const [recentMessages, setRecentMessages] = useState<RecentMessage[]>([]);
+  const [allNotifications, setAllNotifications] = useState<UserNotificationItem[]>([]);
   const [lastSeenMsgAt, setLastSeenMsgAt] = useState(0);
 
   const messageSeenKey = user?.id ? getMessageSeenKey("customer", user.id) : null;
 
-  const fetchRecentMessages = useCallback(async () => {
+  const fetchNotifications = useCallback(async () => {
     if (!user?.id) return;
-    const allMsgs = await fetchAllMessagesForUser(user.id);
-    const incoming = allMsgs.filter((m) => m.receiverId === user.id && m.senderId !== user.id);
+    const [allMsgs, storedNotifications, deletedNotificationIds] = await Promise.all([
+      fetchAllMessagesForUser(user.id),
+      fetchFirestoreNotifications(user.id),
+      fetchFirestoreDeletedNotificationIds(user.id),
+    ]);
 
-    if (incoming.length === 0) {
-      setRecentMessages([]);
-      return;
+    const incoming = allMsgs
+      .filter((m) => m.receiverId === user.id && m.senderId !== user.id)
+      .map((m) => ({
+        id: m.id,
+        senderId: m.senderId,
+        receiverId: m.receiverId,
+        text: m.text,
+        ts: m.timestamp.getTime(),
+        senderName: m.senderName,
+      }));
+
+    const senderIds = Array.from(
+      new Set([
+        ...incoming.map((m) => m.senderId),
+        ...storedNotifications.map((n) => n.senderId),
+      ].filter(Boolean))
+    );
+
+    let publicProfiles: Array<{ user_id: string; name?: string | null }> = [];
+    if (senderIds.length > 0) {
+      const { data: profiles } = await supabase
+        .from("profiles_public")
+        .select("user_id, name")
+        .in("user_id", senderIds);
+      publicProfiles = (profiles || []) as typeof publicProfiles;
     }
 
-    const senderIds = [...new Set(incoming.map((m) => m.senderId))];
-    const { data: profiles } = await supabase
-      .from("profiles_public")
-      .select("user_id, name")
-      .in("user_id", senderIds);
-
-    const nameMap = new Map((profiles || []).map((p) => [p.user_id, p.name]));
-
-    const latestBySender = new Map<string, RecentMessage>();
-    incoming.forEach((m) => {
-      if (!latestBySender.has(m.senderId)) {
-        latestBySender.set(m.senderId, {
-          id: m.id,
-          senderId: m.senderId,
-          senderName: nameMap.get(m.senderId) || m.senderName || "Worker",
-          text: m.text,
-          timestamp: m.timestamp,
-        });
-      }
+    const items = buildAllNotificationsFromMessages({
+      userId: user.id,
+      messages: incoming,
+      storedNotifications,
+      publicProfiles,
+      deletedIds: deletedNotificationIds,
+      fallbackSenderLabel: t("common.worker"),
     });
 
-    setRecentMessages(Array.from(latestBySender.values()).slice(0, 5));
-  }, [user?.id]);
+    setAllNotifications(items);
+  }, [user?.id, t]);
 
   useEffect(() => {
     getAllWorkers().then(setAllWorkers);
     if (user?.id) {
-      void fetchRecentMessages();
+      void fetchNotifications();
     }
-  }, [getAllWorkers, user?.id, fetchRecentMessages]);
+  }, [getAllWorkers, user?.id, fetchNotifications]);
 
   useEffect(() => {
     if (!messageSeenKey) return;
@@ -106,25 +121,68 @@ const CustomerDashboard = () => {
 
   useEffect(() => {
     if (!user?.id) return;
+    const handleRefresh = () => {
+      void fetchNotifications();
+    };
+    window.addEventListener("focus", handleRefresh);
+    window.addEventListener("storage", handleRefresh);
+
     if (auth.currentUser?.uid === user.id) {
-      return subscribeFirestoreMessagesForUser(user.id, () => {
-        void fetchRecentMessages();
+      const unsubMessages = subscribeFirestoreMessagesForUser(user.id, () => {
+        void fetchNotifications();
       });
+      const unsubNotifications = subscribeFirestoreNotificationsForUser(user.id, () => {
+        void fetchNotifications();
+      });
+      return () => {
+        window.removeEventListener("focus", handleRefresh);
+        window.removeEventListener("storage", handleRefresh);
+        unsubMessages();
+        unsubNotifications();
+      };
     }
     const interval = setInterval(() => {
-      void fetchRecentMessages();
+      void fetchNotifications();
     }, 10000);
-    return () => clearInterval(interval);
-  }, [user?.id, fetchRecentMessages]);
+    return () => {
+      window.removeEventListener("focus", handleRefresh);
+      window.removeEventListener("storage", handleRefresh);
+      clearInterval(interval);
+    };
+  }, [user?.id, fetchNotifications]);
 
-  const unseenMsgs = countUnreadItems(recentMessages, lastSeenMsgAt, (message) => message.timestamp);
+  const unseenMsgs = countUnreadItems(
+    allNotifications,
+    lastSeenMsgAt,
+    (notification) => notification.timestamp
+  );
   const totalNotifications = unseenMsgs;
+
+  const formatTimeAgo = (date: Date) => {
+    const mins = Math.floor((Date.now() - date.getTime()) / 60000);
+    if (mins < 1) return t("time.justNow");
+    if (mins < 60) return `${mins}${t("time.mAgo")}`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs}${t("time.hAgo")}`;
+    return `${Math.floor(hrs / 24)}${t("time.dAgo")}`;
+  };
 
   const handleOpenNotifications = () => {
     if (!messageSeenKey) return;
     const now = new Date();
     markSeen(messageSeenKey, now);
     setLastSeenMsgAt(now.getTime());
+  };
+
+  const handleDeleteNotifications = async (ids: string[]) => {
+    if (!user?.id || ids.length === 0) return;
+    const { deletedIds } = await permanentlyDeleteNotifications(user.id, ids);
+    setAllNotifications((prev) => applyNotificationDeletion(prev, deletedIds));
+    toast.success(
+      ids.length === 1
+        ? "1 notification deleted permanently."
+        : `${ids.length} notifications deleted permanently.`
+    );
   };
 
   const handleOpenMessages = (workerId?: string) => {
@@ -143,7 +201,11 @@ const CustomerDashboard = () => {
     return workers.filter(w => {
       if (workQ) {
         const workerSkills = (w.skill || "").toLowerCase();
-        if (!workerSkills.includes(workQ)) return false;
+        const matchesCanonical = workerSkills.includes(workQ);
+        const matchesTranslated = parseWorkSkills(w.skill).some((skill) =>
+          tSkill(skill).toLowerCase().includes(workQ)
+        );
+        if (!matchesCanonical && !matchesTranslated) return false;
       }
       if (locQ && !(w.location || "").trim().toLowerCase().includes(locQ)) return false;
       return true;
@@ -160,14 +222,12 @@ const CustomerDashboard = () => {
   };
 
   const sidebarItems = [
-    { icon: MessageSquare, label: t("common.messages"), path: "/customer/messages", badge: unseenMsgs },
-    { icon: Phone, label: "Calls", path: "/customer/calls" },
-    { icon: Heart, label: "Liked Workers", path: "/customer/saved" },
+    { icon: Heart, label: t("common.likedWorkers"), path: "/customer/saved" },
     { icon: Users, label: t("common.contacts"), path: "/customer/contacts" },
     { icon: History, label: t("common.history"), path: "/customer/history" },
     { icon: Settings, label: t("common.settings"), path: "/customer/settings" },
-    { icon: Shield, label: "Privacy", path: "/privacy" },
-    { icon: FileText, label: "Terms", path: "/terms" },
+    { icon: Shield, label: t("common.privacy"), path: "/privacy" },
+    { icon: FileText, label: t("common.terms"), path: "/terms" },
   ];
 
   const SidebarContent = () => (
@@ -179,20 +239,17 @@ const CustomerDashboard = () => {
             <AvatarFallback className="gradient-accent text-accent-foreground">{user?.name?.[0] || "C"}</AvatarFallback>
           </Avatar>
           <div>
-            <p className="font-medium text-foreground text-sm">{user?.name || "Customer"}</p>
+            <p className="font-medium text-foreground text-sm">{user?.name || t("common.customer")}</p>
             <p className="text-xs text-muted-foreground">{user?.email}</p>
           </div>
         </div>
       </div>
       <nav className="flex-1 p-3 space-y-1">
         {sidebarItems.map(item => (
-          <button key={item.label} onClick={() => { navigate(item.path); setSidebarOpen(false); }}
+          <button key={item.path} onClick={() => { navigate(item.path); setSidebarOpen(false); }}
             className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-foreground hover:bg-muted transition-colors active:scale-[0.98]">
             <item.icon className="w-4 h-4 text-muted-foreground" />
             <span className="flex-1 text-left">{item.label}</span>
-            {(item.badge ?? 0) > 0 && (
-              <span className="w-5 h-5 rounded-full bg-destructive text-destructive-foreground text-[10px] flex items-center justify-center">{item.badge}</span>
-            )}
           </button>
         ))}
       </nav>
@@ -217,8 +274,10 @@ const CustomerDashboard = () => {
               <AvatarFallback className="gradient-primary text-primary-foreground">{w.name[0]}</AvatarFallback>
             </Avatar>
             <div className="min-w-0 flex-1">
-              <h4 className="font-medium text-foreground truncate">{w.name}</h4>
-              <p className="text-xs text-muted-foreground capitalize">{w.status || "offline"}</p>
+              <h4 className="font-medium text-foreground truncate">
+                {w.name && w.name !== "Worker" ? w.name : t("common.worker")}
+              </h4>
+              <p className="text-xs text-muted-foreground">{t(`status.${w.status || "offline"}`)}</p>
             </div>
             <ArrowRight className="w-4 h-4 text-muted-foreground group-hover:text-primary group-hover:translate-x-0.5 transition-all shrink-0" />
           </div>
@@ -230,7 +289,7 @@ const CustomerDashboard = () => {
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary/10 text-primary text-xs font-medium"
                 >
                   <WorkSkillIcon skill={skill} className="w-3 h-3 shrink-0" />
-                  <span>{skill}</span>
+                  <span>{tSkill(skill)}</span>
                 </span>
               ))}
             </div>
@@ -249,7 +308,7 @@ const CustomerDashboard = () => {
               handleOpenMessages(w.id);
             }}
           >
-            <MessageSquare className="w-3.5 h-3.5" /> Message
+            <MessageSquare className="w-3.5 h-3.5" /> {t("common.message")}
           </Button>
           {w.phone ? (
             <Button
@@ -266,7 +325,7 @@ const CustomerDashboard = () => {
                   }
                 }}
               >
-                <Phone className="w-3.5 h-3.5" /> Call
+                <Phone className="w-3.5 h-3.5" /> {t("common.call")}
               </a>
             </Button>
           ) : (
@@ -276,10 +335,10 @@ const CustomerDashboard = () => {
               className="flex-1 gap-1.5 text-muted-foreground"
               onClick={(e) => {
                 e.stopPropagation();
-                toast.info("Worker phone number is not available.");
+                toast.info(t("dash.workerPhoneUnavailable"));
               }}
             >
-              <Phone className="w-3.5 h-3.5" /> Call
+              <Phone className="w-3.5 h-3.5" /> {t("common.call")}
             </Button>
           )}
         </div>
@@ -290,58 +349,41 @@ const CustomerDashboard = () => {
   return (
     <div className="min-h-screen bg-background">
       <header className="sticky top-0 z-30 bg-card/80 backdrop-blur-md border-b border-border px-4 py-3">
-        <div className="flex items-center justify-between max-w-5xl mx-auto">
-          <div className="flex items-center gap-3">
+        <div className="flex items-center justify-between max-w-5xl mx-auto gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
-              <SheetTrigger asChild><Button variant="ghost" size="icon"><Menu className="w-5 h-5" /></Button></SheetTrigger>
+              <SheetTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label="Open navigation drawer" className="shrink-0">
+                  <Menu className="w-5 h-5" />
+                </Button>
+              </SheetTrigger>
               <SheetContent side="left" className="w-64 p-0"><SidebarContent /></SheetContent>
             </Sheet>
-            <div className="flex items-center gap-2">
-              <Avatar className="w-8 h-8">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Avatar className="w-8 h-8 shrink-0">
                 {user?.avatar ? <AvatarImage src={user.avatar} alt={user.name} /> : null}
                 <AvatarFallback className="gradient-accent text-accent-foreground text-xs">{user?.name?.[0] || "C"}</AvatarFallback>
               </Avatar>
-              <span className="font-heading font-semibold text-foreground hidden sm:block">{user?.name}</span>
+              <span className="font-heading font-semibold text-foreground text-sm sm:text-base leading-tight truncate">
+                {user?.name || t("common.customer")}
+              </span>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <Button variant="ghost" size="icon" onClick={toggleTheme}>
               {theme === "light" ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
             </Button>
-            <Popover onOpenChange={(open) => { if (open) handleOpenNotifications(); }}>
-              <PopoverTrigger asChild>
-                <Button variant="ghost" size="icon" className="relative">
-                  <Bell className="w-5 h-5" />
-                  {totalNotifications > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 w-5 h-5 rounded-full bg-destructive text-destructive-foreground text-[10px] flex items-center justify-center font-bold">
-                      {totalNotifications > 9 ? "9+" : totalNotifications}
-                    </span>
-                  )}
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-80 p-0" align="end">
-                <div className="p-3 border-b border-border">
-                  <h4 className="font-heading font-semibold text-foreground text-sm">{t("dash.notifications")}</h4>
-                </div>
-                <div className="max-h-64 overflow-y-auto">
-                  {recentMessages.map(m => (
-                    <button key={m.id} onClick={() => handleOpenMessages(m.senderId)}
-                      className="w-full flex items-center gap-3 px-3 py-2.5 hover:bg-muted/50 text-left border-b border-border/50">
-                      <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
-                        <MessageSquare className="w-4 h-4 text-primary" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-foreground truncate">{m.senderName}</p>
-                        <p className="text-xs text-muted-foreground truncate">{m.text}</p>
-                      </div>
-                    </button>
-                  ))}
-                  {totalNotifications === 0 && recentMessages.length === 0 && (
-                    <div className="p-6 text-center text-muted-foreground text-sm">{t("dash.noNotifications")}</div>
-                  )}
-                </div>
-              </PopoverContent>
-            </Popover>
+            <NotificationsPopover
+              notifications={allNotifications}
+              unseenCount={totalNotifications}
+              lastSeenAt={lastSeenMsgAt}
+              title={t("dash.notifications")}
+              emptyText={t("dash.noNotifications")}
+              formatTimeAgo={formatTimeAgo}
+              onOpenNotifications={handleOpenNotifications}
+              onSelectNotification={(item) => handleOpenMessages(item.senderId)}
+              onDeleteNotifications={handleDeleteNotifications}
+            />
             <Button
               variant="ghost"
               size="sm"
@@ -357,7 +399,7 @@ const CustomerDashboard = () => {
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto p-4 space-y-6">
+      <main className="max-w-5xl mx-auto p-4 pb-24 space-y-6">
 
         {/* Search Workers */}
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 }} className="glass-card rounded-2xl p-6 space-y-4">
@@ -368,7 +410,7 @@ const CustomerDashboard = () => {
               <Input
                 value={workFilter}
                 onChange={e => setWorkFilter(e.target.value)}
-                placeholder={`${t("dash.searchByWork")} (e.g., Plumber)`}
+                placeholder={t("dash.searchByWorkPlaceholder")}
                 aria-label={t("dash.searchByWork")}
                 className="pl-9 pr-8"
               />
@@ -434,7 +476,7 @@ const CustomerDashboard = () => {
                   }`}
                 >
                   <WorkSkillIcon skill={skill} className="w-3.5 h-3.5 shrink-0" />
-                  <span>{skill}</span>
+                  <span>{tSkill(skill)}</span>
                 </button>
               );
             })}
@@ -467,6 +509,10 @@ const CustomerDashboard = () => {
 
       {/* Customer AI Assistant */}
       <CustomerAssistantChat workers={allWorkers} />
+      <CustomerAndroidBottomNav
+        unreadMessages={unseenMsgs}
+        onOpenMessages={() => handleOpenMessages()}
+      />
     </div>
   );
 };

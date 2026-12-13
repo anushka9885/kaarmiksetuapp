@@ -13,28 +13,24 @@ import {
   Menu,
   Sun,
   Moon,
-  Bell,
   LayoutDashboard,
   History,
   MessageSquare,
   Users,
   LogOut,
-  User,
   CheckCircle2,
   Star,
   Shield,
   FileText,
   Phone,
   ArrowUpRight,
-  ChevronRight,
-  MapPin,
-  Wrench,
   Clock3,
   CircleSlash,
+  Settings,
 } from "lucide-react";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { AnimatePresence, motion } from "framer-motion";
 import WorkAssistantChat from "@/components/WorkAssistantChat";
+import NotificationsPopover from "@/components/NotificationsPopover";
 import WorkerStatusSegmentedControl from "@/components/worker/WorkerStatusSegmentedControl";
 import WorkerAndroidBottomNav from "@/components/worker/WorkerAndroidBottomNav";
 import { useLastSeen } from "@/hooks/useLastSeen";
@@ -59,10 +55,28 @@ import {
 } from "@/lib/workerMessageContacts";
 import {
   computeWorkerDashboardMetrics,
-  getWorkerStatusOption,
+  WORKER_SIDEBAR_NAV_ITEMS,
 } from "@/lib/workerDashboardMetrics";
+import { parseWorkSkills } from "@/lib/workSymbols";
+import { getWorkHistoryForWorker } from "@/lib/workHistory";
+import {
+  buildWorkerHistoryRecords,
+  type WorkerHistoryRecord,
+} from "@/lib/workerHistoryAggregator";
+import {
+  applyNotificationDeletion,
+  buildAllNotificationsFromMessages,
+  type UserNotificationItem,
+} from "@/lib/notificationModel";
+import {
+  fetchFirestoreDeletedNotificationIds,
+  fetchFirestoreNotifications,
+  permanentlyDeleteNotifications,
+  subscribeFirestoreNotificationsForUser,
+} from "@/lib/notifications";
 import { auth } from "@/lib/firebase";
 import { haptic } from "@/lib/haptics";
+import { toast } from "sonner";
 
 const STATUS_BADGE_META: Record<
   WorkerStatus,
@@ -89,78 +103,153 @@ const WorkerDashboard = () => {
   const { user, logout, setWorkerStatus } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { getRequestsForUser } = useRequests();
-  const { t } = useLanguage();
+  const { t, tSkill } = useLanguage();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   useLastSeen();
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [requests, setRequests] = useState<JobRequest[]>([]);
+  const [historyRecords, setHistoryRecords] = useState<WorkerHistoryRecord[]>([]);
   const [recentMessages, setRecentMessages] = useState<WorkerRecentMessageItem[]>([]);
+  const [allNotifications, setAllNotifications] = useState<UserNotificationItem[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(true);
   const [lastSeenMsgAt, setLastSeenMsgAt] = useState(0);
   const [customerPhones, setCustomerPhones] = useState<Record<string, string>>({});
 
   const messageSeenKey = user?.id ? getMessageSeenKey("worker", user.id) : null;
   const currentStatus: WorkerStatus = user?.status || "offline";
-  const statusOption = getWorkerStatusOption(currentStatus);
+  const statusLabel = t(`status.${currentStatus}`);
+  const statusHelper = t(
+    currentStatus === "available"
+      ? "dash.statusHelperAvailable"
+      : currentStatus === "busy"
+        ? "dash.statusHelperBusy"
+        : "dash.statusHelperOffline"
+  );
+  const formattedWorkerSkills = useMemo(() => {
+    if (!user?.skill) return "";
+    return parseWorkSkills(user.skill).map((s) => tSkill(s)).join(", ");
+  }, [user?.skill, tSkill]);
   const statusMeta = STATUS_BADGE_META[currentStatus];
   const StatusIcon = statusMeta.icon;
 
-  const fetchRecentMessages = useCallback(async () => {
+  const loadDashboardData = useCallback(async () => {
     if (!user?.id) {
       setLoadingMessages(false);
       return;
     }
 
     try {
-      const allMsgs = await fetchAllMessagesForUser(user.id);
-      const incomingMsgs = allMsgs
-        .filter((m) => m.receiverId === user.id && m.senderId !== user.id)
-        .map((m) => ({
-          id: m.id,
-          senderId: m.senderId,
-          receiverId: m.receiverId,
-          text: m.text,
-          ts: m.timestamp.getTime(),
-          senderName: m.senderName,
-          senderPhone: m.senderPhone,
-          senderAvatar: m.senderAvatar,
-        }));
+      const [reqs, allMsgs, storedNotifications, deletedNotificationIds] = await Promise.all([
+        getRequestsForUser(user.id, "worker").catch(() => [] as JobRequest[]),
+        fetchAllMessagesForUser(user.id),
+        fetchFirestoreNotifications(user.id),
+        fetchFirestoreDeletedNotificationIds(user.id),
+      ]);
+      const directEntries = getWorkHistoryForWorker(user.id);
 
-      if (incomingMsgs.length === 0) {
-        setRecentMessages([]);
-        return;
+      setRequests(reqs);
+
+      const normalizedAllMsgs = allMsgs.map((m) => ({
+        id: m.id,
+        senderId: m.senderId,
+        receiverId: m.receiverId,
+        text: m.text,
+        ts: m.timestamp.getTime(),
+        senderName: m.senderName,
+        senderPhone: m.senderPhone,
+        senderAvatar: m.senderAvatar,
+      }));
+
+      const incomingMsgs = normalizedAllMsgs.filter(
+        (m) => m.receiverId === user.id && m.senderId !== user.id
+      );
+
+      const idSet = new Set<string>();
+      for (const m of normalizedAllMsgs) {
+        const pid = m.senderId === user.id ? m.receiverId : m.senderId;
+        if (pid && pid !== user.id) idSet.add(pid);
+      }
+      for (const r of reqs) {
+        if (r.customerId && r.customerId !== user.id) idSet.add(r.customerId);
+      }
+      for (const d of directEntries) {
+        if (d.customerId && d.customerId !== user.id) idSet.add(d.customerId);
+      }
+      for (const n of storedNotifications) {
+        if (n.senderId && n.senderId !== user.id) idSet.add(n.senderId);
       }
 
-      const senderIds = [...new Set(incomingMsgs.map((m) => m.senderId).filter(Boolean))];
-      const [publicRes, connectedRes, phoneMap] = await Promise.all([
-        supabase
-          .from("profiles_public")
-          .select("user_id, name")
-          .in("user_id", senderIds),
-        !isSupabaseConfigured
-          ? supabase
-              .from("connected_customer_profiles")
-              .select("user_id, name, phone")
-              .in("user_id", senderIds)
-          : Promise.resolve({ data: [] }),
-        fetchConnectedCustomerPhones(user.id, senderIds),
-      ]);
+      const customerIds = Array.from(idSet);
+      let publicProfiles: Array<{
+        user_id: string;
+        name?: string | null;
+        avatar_url?: string | null;
+      }> = [];
+      let connectedProfiles: Array<{
+        user_id: string;
+        name?: string | null;
+        phone?: string | null;
+        avatar_url?: string | null;
+      }> = [];
+      let phoneMap: Record<string, string> = {};
 
-      const items = buildWorkerRecentMessagesFromData({
-        messages: incomingMsgs,
-        publicProfiles: (publicRes.data || []) as Array<{ user_id: string; name?: string | null }>,
-        connectedProfiles: (connectedRes.data || []) as Array<{
-          user_id: string;
-          name?: string | null;
-          phone?: string | null;
-        }>,
+      if (customerIds.length > 0) {
+        const [publicRes, connectedRes, resolvedPhones] = await Promise.all([
+          supabase
+            .from("profiles_public")
+            .select("user_id, name, avatar_url")
+            .in("user_id", customerIds),
+          !isSupabaseConfigured
+            ? supabase
+                .from("connected_customer_profiles")
+                .select("user_id, name, phone, avatar_url")
+                .in("user_id", customerIds)
+            : Promise.resolve({ data: [] }),
+          fetchConnectedCustomerPhones(user.id, customerIds),
+        ]);
+        publicProfiles = (publicRes.data || []) as typeof publicProfiles;
+        connectedProfiles = (connectedRes.data || []) as typeof connectedProfiles;
+        phoneMap = resolvedPhones;
+      }
+
+      const items =
+        incomingMsgs.length > 0
+          ? buildWorkerRecentMessagesFromData({
+              messages: incomingMsgs,
+              publicProfiles,
+              connectedProfiles,
+              connectedPhones: phoneMap,
+              maxSenders: 5,
+            })
+          : [];
+
+      const unifiedHistory = buildWorkerHistoryRecords({
+        workerId: user.id,
+        workerSkill: user.skill || "General Work",
+        workerLocation: user.location || "",
+        requests: reqs,
+        messages: normalizedAllMsgs,
+        directEntries,
+        publicProfiles,
+        connectedProfiles,
         connectedPhones: phoneMap,
-        maxSenders: 5,
+      });
+
+      const notificationItems = buildAllNotificationsFromMessages({
+        userId: user.id,
+        messages: incomingMsgs,
+        storedNotifications,
+        publicProfiles,
+        connectedProfiles,
+        deletedIds: deletedNotificationIds,
+        fallbackSenderLabel: t("common.customer"),
       });
 
       setRecentMessages(items);
+      setAllNotifications(notificationItems);
+      setHistoryRecords(unifiedHistory);
       if (Object.keys(phoneMap).length > 0) {
         setCustomerPhones((prev) => ({ ...prev, ...phoneMap }));
       }
@@ -169,17 +258,7 @@ const WorkerDashboard = () => {
     } finally {
       setLoadingMessages(false);
     }
-  }, [user?.id]);
-
-  const loadCompletedHistoryStats = useCallback(async () => {
-    if (!user?.id) return;
-    try {
-      const reqs = await getRequestsForUser(user.id, "worker");
-      setRequests(reqs);
-    } catch {
-      // Non-blocking fallback
-    }
-  }, [user?.id, getRequestsForUser]);
+  }, [user?.id, user?.skill, user?.location, getRequestsForUser, t]);
 
   useEffect(() => {
     if (!user?.id) {
@@ -187,8 +266,8 @@ const WorkerDashboard = () => {
       return;
     }
 
-    void Promise.allSettled([loadCompletedHistoryStats(), fetchRecentMessages()]);
-  }, [user?.id, loadCompletedHistoryStats, fetchRecentMessages]);
+    void loadDashboardData();
+  }, [user?.id, loadDashboardData]);
 
   useEffect(() => {
     if (!messageSeenKey) return;
@@ -197,16 +276,37 @@ const WorkerDashboard = () => {
 
   useEffect(() => {
     if (!user?.id) return;
+
+    const handleRefresh = () => {
+      void loadDashboardData();
+    };
+    window.addEventListener("focus", handleRefresh);
+    window.addEventListener("storage", handleRefresh);
+
     if (auth.currentUser?.uid === user.id) {
-      return subscribeFirestoreMessagesForUser(user.id, () => {
-        void fetchRecentMessages();
+      const unsubMessages = subscribeFirestoreMessagesForUser(user.id, () => {
+        void loadDashboardData();
       });
+      const unsubNotifications = subscribeFirestoreNotificationsForUser(user.id, () => {
+        void loadDashboardData();
+      });
+      return () => {
+        window.removeEventListener("focus", handleRefresh);
+        window.removeEventListener("storage", handleRefresh);
+        unsubMessages();
+        unsubNotifications();
+      };
     }
+
     const interval = setInterval(() => {
-      void fetchRecentMessages();
+      void loadDashboardData();
     }, 15000);
-    return () => clearInterval(interval);
-  }, [user?.id, fetchRecentMessages]);
+    return () => {
+      window.removeEventListener("focus", handleRefresh);
+      window.removeEventListener("storage", handleRefresh);
+      clearInterval(interval);
+    };
+  }, [user?.id, loadDashboardData]);
 
   const handleCallCustomer = async (customerId: string, customerName: string) => {
     haptic(15);
@@ -230,11 +330,29 @@ const WorkerDashboard = () => {
     (message) => message.timestamp
   );
 
+  const unseenNotifications = countUnreadItems(
+    allNotifications,
+    lastSeenMsgAt,
+    (notification) => notification.timestamp
+  );
+
   const handleOpenNotifications = () => {
     if (!messageSeenKey) return;
     const now = new Date();
     markSeen(messageSeenKey, now);
     setLastSeenMsgAt(now.getTime());
+  };
+
+  const handleDeleteNotifications = async (ids: string[]) => {
+    if (!user?.id || ids.length === 0) return;
+    haptic(15);
+    const { deletedIds } = await permanentlyDeleteNotifications(user.id, ids);
+    setAllNotifications((prev) => applyNotificationDeletion(prev, deletedIds));
+    toast.success(
+      ids.length === 1
+        ? "1 notification deleted permanently."
+        : `${ids.length} notifications deleted permanently.`
+    );
   };
 
   const handleOpenMessages = (customerId?: string) => {
@@ -252,8 +370,9 @@ const WorkerDashboard = () => {
       computeWorkerDashboardMetrics({
         requests,
         recentMessages,
+        historyRecords,
       }),
-    [requests, recentMessages]
+    [requests, recentMessages, historyRecords]
   );
 
   const formatTimeAgo = (date: Date) => {
@@ -265,16 +384,19 @@ const WorkerDashboard = () => {
     return `${Math.floor(hrs / 24)}${t("time.dAgo")}`;
   };
 
-  const sidebarItems = [
-    { icon: LayoutDashboard, label: t("dash.myDashboard"), path: "/worker/dashboard" },
-    { icon: MessageSquare, label: t("common.messages"), path: "/worker/messages", badge: unseenMsgs },
-    { icon: Phone, label: "Calls", path: "/worker/calls" },
-    { icon: Users, label: t("common.contacts"), path: "/worker/contacts" },
-    { icon: History, label: t("common.history"), path: "/worker/history" },
-    { icon: User, label: t("common.profile"), path: "/worker/profile" },
-    { icon: Shield, label: "Privacy Policy", path: "/privacy" },
-    { icon: FileText, label: "Terms & Conditions", path: "/terms" },
-  ];
+  const sidebarMeta = {
+    dashboard: { icon: LayoutDashboard, label: t("dash.myDashboard") },
+    contacts: { icon: Users, label: t("common.contacts") },
+    history: { icon: History, label: t("common.history") },
+    settings: { icon: Settings, label: t("common.settings") },
+    privacy: { icon: Shield, label: t("auth.privacyPolicy") },
+    terms: { icon: FileText, label: t("auth.termsConditions") },
+  } as const;
+
+  const sidebarItems = WORKER_SIDEBAR_NAV_ITEMS.map((item) => ({
+    ...item,
+    ...sidebarMeta[item.key],
+  }));
 
   const metricTiles = [
     {
@@ -302,7 +424,7 @@ const WorkerDashboard = () => {
       key: "rating",
       icon: Star,
       label: t("dash.rating"),
-      value: metrics.averageRating,
+      value: metrics.averageRating === "N/A" ? t("common.na") : metrics.averageRating,
       iconClass: "text-amber-600 dark:text-amber-400",
       tileBg: "bg-amber-500/10",
       onClick: () => {
@@ -313,7 +435,7 @@ const WorkerDashboard = () => {
     {
       key: "calls",
       icon: Phone,
-      label: "Direct Calls",
+      label: t("dash.directCalls"),
       value: metrics.callableThreadsCount,
       iconClass: "text-green-600 dark:text-green-400",
       tileBg: "bg-green-500/10",
@@ -321,38 +443,6 @@ const WorkerDashboard = () => {
         haptic(10);
         navigate("/worker/calls");
       },
-    },
-  ];
-
-  const quickShortcuts = [
-    {
-      icon: MessageSquare,
-      label: "Messages",
-      subtitle: unseenMsgs > 0 ? `${unseenMsgs} unread` : "Customer chats",
-      path: "/worker/messages",
-      badge: unseenMsgs,
-      iconBg: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
-    },
-    {
-      icon: Phone,
-      label: "Calls",
-      subtitle: "Recent call log",
-      path: "/worker/calls",
-      iconBg: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-    },
-    {
-      icon: Users,
-      label: "Contacts",
-      subtitle: "Customer people",
-      path: "/worker/contacts",
-      iconBg: "bg-violet-500/10 text-violet-600 dark:text-violet-400",
-    },
-    {
-      icon: History,
-      label: "History",
-      subtitle: "Completed work",
-      path: "/worker/history",
-      iconBg: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
     },
   ];
 
@@ -368,7 +458,7 @@ const WorkerDashboard = () => {
           </Avatar>
           <div className="min-w-0">
             <p className="font-heading font-semibold text-foreground text-sm truncate">
-              {user?.name || "Worker"}
+              {user?.name || t("common.worker")}
             </p>
             <p className="text-xs text-muted-foreground truncate">{user?.email}</p>
           </div>
@@ -383,11 +473,7 @@ const WorkerDashboard = () => {
               type="button"
               onClick={() => {
                 haptic(10);
-                if (item.path === "/worker/messages") {
-                  handleOpenMessages();
-                } else {
-                  navigate(item.path);
-                }
+                navigate(item.path);
                 setSidebarOpen(false);
               }}
               className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition-colors ${
@@ -402,11 +488,6 @@ const WorkerDashboard = () => {
                 }`}
               />
               <span className="flex-1 text-left truncate">{item.label}</span>
-              {(item.badge ?? 0) > 0 && (
-                <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold flex items-center justify-center tabular-nums">
-                  {item.badge}
-                </span>
-              )}
             </button>
           );
         })}
@@ -454,12 +535,12 @@ const WorkerDashboard = () => {
               </Avatar>
               <div className="min-w-0">
                 <p className="font-heading font-semibold text-foreground text-sm sm:text-base leading-tight truncate">
-                  {user?.name || "Worker"}
+                  {user?.name || t("common.worker")}
                 </p>
                 <p className="text-[11px] text-muted-foreground leading-tight flex items-center gap-1 truncate">
                   <StatusIcon className={`w-3 h-3 shrink-0 ${statusMeta.textClass}`} />
-                  <span>{statusOption.label}</span>
-                  {user?.skill ? <span>· {user.skill}</span> : null}
+                  <span>{statusLabel}</span>
+                  {formattedWorkerSkills ? <span>· {formattedWorkerSkills}</span> : null}
                 </p>
               </div>
             </div>
@@ -476,66 +557,17 @@ const WorkerDashboard = () => {
               {theme === "light" ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
             </Button>
 
-            <Popover
-              onOpenChange={(open) => {
-                if (open) handleOpenNotifications();
-              }}
-            >
-              <PopoverTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Notifications"
-                  className="relative rounded-xl"
-                >
-                  <Bell className="w-5 h-5" />
-                  {unseenMsgs > 0 && (
-                    <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-destructive text-destructive-foreground text-[10px] flex items-center justify-center font-bold tabular-nums">
-                      {unseenMsgs > 9 ? "9+" : unseenMsgs}
-                    </span>
-                  )}
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-80 p-0 rounded-2xl" align="end">
-                <div className="p-3 border-b border-border flex items-center justify-between">
-                  <h4 className="font-heading font-semibold text-foreground text-sm">
-                    {t("dash.notifications")}
-                  </h4>
-                  <span className="text-[11px] text-muted-foreground tabular-nums">
-                    {recentMessages.length} recent
-                  </span>
-                </div>
-                <div className="max-h-64 overflow-y-auto">
-                  {recentMessages.length > 0 ? (
-                    recentMessages.map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => handleOpenMessages(m.senderId)}
-                        className="w-full flex items-center gap-3 px-3 py-2.5 hover:bg-muted/60 text-left border-b border-border/50 last:border-0 transition-colors"
-                      >
-                        <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
-                          <MessageSquare className="w-4 h-4 text-primary" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-foreground truncate">
-                            {m.senderName}
-                          </p>
-                          <p className="text-xs text-muted-foreground truncate">{m.text}</p>
-                        </div>
-                        <span className="text-[11px] text-muted-foreground shrink-0 tabular-nums">
-                          {formatTimeAgo(m.timestamp)}
-                        </span>
-                      </button>
-                    ))
-                  ) : (
-                    <div className="p-6 text-center text-muted-foreground text-sm">
-                      {t("dash.noNotifications")}
-                    </div>
-                  )}
-                </div>
-              </PopoverContent>
-            </Popover>
+            <NotificationsPopover
+              notifications={allNotifications}
+              unseenCount={unseenNotifications}
+              lastSeenAt={lastSeenMsgAt}
+              title={t("dash.notifications")}
+              emptyText={t("dash.noNotifications")}
+              formatTimeAgo={formatTimeAgo}
+              onOpenNotifications={handleOpenNotifications}
+              onSelectNotification={(item) => handleOpenMessages(item.senderId)}
+              onDeleteNotifications={handleDeleteNotifications}
+            />
 
             <Button
               variant="ghost"
@@ -552,7 +584,7 @@ const WorkerDashboard = () => {
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 pt-4 pb-24 md:pb-8 space-y-5">
+      <main className="max-w-6xl mx-auto px-4 pt-4 pb-24 space-y-5">
         {/* Availability Hero Card with Material 3 Segmented Control */}
         <motion.section
           initial={{ opacity: 0, y: 12 }}
@@ -570,17 +602,17 @@ const WorkerDashboard = () => {
                   className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-xs font-semibold ${statusMeta.bgClass} ${statusMeta.textClass}`}
                 >
                   <StatusIcon className="w-3.5 h-3.5" />
-                  {statusOption.label}
+                  {statusLabel}
                 </span>
               </div>
               <p className="text-muted-foreground text-xs sm:text-sm">
-                {statusOption.helper}
+                {statusHelper}
               </p>
             </div>
-            {(user?.skill || user?.location) && (
+            {(formattedWorkerSkills || user?.location) && (
               <p className="text-xs text-muted-foreground flex items-center gap-1.5 sm:text-right">
-                {user?.skill && <span className="font-medium text-foreground">{user.skill}</span>}
-                {user?.skill && user?.location && <span>·</span>}
+                {formattedWorkerSkills && <span className="font-medium text-foreground">{formattedWorkerSkills}</span>}
+                {formattedWorkerSkills && user?.location && <span>·</span>}
                 {user?.location && <span>{user.location}</span>}
               </p>
             )}
@@ -626,15 +658,13 @@ const WorkerDashboard = () => {
           })}
         </section>
 
-        {/* Main Android Workspace */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Customer Messages Inbox */}
-          <motion.section
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, delay: 0.08, ease: "easeOut" }}
-            className="lg:col-span-7 rounded-3xl bg-card border border-border/80 shadow-sm overflow-hidden"
-          >
+        {/* Customer Messages Inbox */}
+        <motion.section
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, delay: 0.08, ease: "easeOut" }}
+          className="rounded-3xl bg-card border border-border/80 shadow-sm overflow-hidden"
+        >
             <div className="px-5 py-4 border-b border-border/70 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
@@ -642,17 +672,17 @@ const WorkerDashboard = () => {
                 </div>
                 <div className="min-w-0">
                   <h2 className="font-heading font-semibold text-foreground text-base leading-tight">
-                    Customer Messages
+                    {t("dash.customerMessages")}
                   </h2>
                   <p className="text-xs text-muted-foreground">
-                    Tap a customer to reply or call directly
+                    {t("dash.customerMessagesSub")}
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 {unseenMsgs > 0 && (
                   <Badge variant="destructive" className="tabular-nums">
-                    {unseenMsgs} new
+                    {unseenMsgs} {t("dash.new")}
                   </Badge>
                 )}
                 <Button
@@ -662,7 +692,7 @@ const WorkerDashboard = () => {
                   onClick={() => handleOpenMessages()}
                   className="gap-1 text-primary hover:text-primary rounded-xl"
                 >
-                  <span>Inbox</span>
+                  <span>{t("dash.inbox")}</span>
                   <ArrowUpRight className="w-4 h-4" />
                 </Button>
               </div>
@@ -670,7 +700,7 @@ const WorkerDashboard = () => {
 
             <div className="p-3 sm:p-4">
               {loadingMessages && recentMessages.length === 0 ? (
-                <div className="space-y-2.5" aria-busy="true" aria-label="Loading messages">
+                <div className="space-y-2.5" aria-busy="true" aria-label={t("common.loading")}>
                   {[0, 1, 2].map((skeletonIdx) => (
                     <div
                       key={skeletonIdx}
@@ -688,7 +718,7 @@ const WorkerDashboard = () => {
                       {t("dash.noMessages")}
                     </p>
                     <p className="text-xs text-muted-foreground max-w-xs mx-auto">
-                      Stay marked Available so nearby customers can message and call you directly.
+                      {t("dash.stayAvailableHint")}
                     </p>
                   </div>
                   <Button
@@ -698,7 +728,7 @@ const WorkerDashboard = () => {
                     onClick={() => handleOpenMessages()}
                     className="rounded-xl"
                   >
-                    Open Messages
+                    {t("dash.openMessages")}
                   </Button>
                 </div>
               ) : (
@@ -746,10 +776,10 @@ const WorkerDashboard = () => {
                           >
                             <a
                               href={`tel:${m.senderPhone}`}
-                              aria-label={`Call ${m.senderName}`}
+                              aria-label={`${t("common.call")} ${m.senderName}`}
                             >
                               <Phone className="w-3.5 h-3.5" />
-                              <span className="text-xs font-medium">Call</span>
+                              <span className="text-xs font-medium">{t("common.call")}</span>
                             </a>
                           </Button>
                         ) : (
@@ -759,10 +789,10 @@ const WorkerDashboard = () => {
                             variant="outline"
                             className="h-9 px-3 gap-1.5 rounded-xl shrink-0"
                             onClick={() => void handleCallCustomer(m.senderId, m.senderName)}
-                            aria-label={`Call ${m.senderName}`}
+                            aria-label={`${t("common.call")} ${m.senderName}`}
                           >
                             <Phone className="w-3.5 h-3.5" />
-                            <span className="text-xs font-medium">Call</span>
+                            <span className="text-xs font-medium">{t("common.call")}</span>
                           </Button>
                         )}
                       </motion.div>
@@ -772,117 +802,6 @@ const WorkerDashboard = () => {
               )}
             </div>
           </motion.section>
-
-          {/* Android App Shortcuts + Profile Summary */}
-          <div className="lg:col-span-5 space-y-5">
-            <motion.section
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.22, delay: 0.12, ease: "easeOut" }}
-              className="rounded-3xl bg-card border border-border/80 shadow-sm p-4 sm:p-5 space-y-3"
-            >
-              <div className="flex items-center justify-between">
-                <h2 className="font-heading font-semibold text-foreground text-base">
-                  Quick Shortcuts
-                </h2>
-                <span className="text-xs text-muted-foreground">Tap to open</span>
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                {quickShortcuts.map((shortcut) => {
-                  const Icon = shortcut.icon;
-                  return (
-                    <motion.button
-                      key={shortcut.path}
-                      type="button"
-                      whileHover={{ y: -2 }}
-                      whileTap={{ scale: 0.97 }}
-                      transition={{ duration: 0.14 }}
-                      onClick={() => {
-                        haptic(10);
-                        if (shortcut.path === "/worker/messages") {
-                          handleOpenMessages();
-                        } else {
-                          navigate(shortcut.path);
-                        }
-                      }}
-                      className="relative rounded-2xl bg-muted/40 hover:bg-muted/80 border border-border/60 p-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <div
-                        className={`w-9 h-9 rounded-xl flex items-center justify-center mb-2.5 ${shortcut.iconBg}`}
-                      >
-                        <Icon className="w-4 h-4" />
-                      </div>
-                      <p className="text-sm font-semibold text-foreground leading-tight">
-                        {shortcut.label}
-                      </p>
-                      <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
-                        {shortcut.subtitle}
-                      </p>
-                      {(shortcut.badge ?? 0) > 0 && (
-                        <span className="absolute top-2.5 right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold flex items-center justify-center tabular-nums">
-                          {shortcut.badge}
-                        </span>
-                      )}
-                    </motion.button>
-                  );
-                })}
-              </div>
-            </motion.section>
-
-            <motion.section
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.22, delay: 0.16, ease: "easeOut" }}
-              className="rounded-3xl bg-card border border-border/80 shadow-sm p-4 sm:p-5 space-y-4"
-            >
-              <div className="flex items-center gap-3">
-                <Avatar className="w-12 h-12 ring-2 ring-primary/15 shrink-0">
-                  {user?.avatar ? <AvatarImage src={user.avatar} alt={user.name} /> : null}
-                  <AvatarFallback className="gradient-primary text-primary-foreground font-semibold">
-                    {user?.name?.[0] || "W"}
-                  </AvatarFallback>
-                </Avatar>
-                <div className="min-w-0 flex-1">
-                  <h2 className="font-heading font-semibold text-foreground text-base truncate">
-                    {user?.name || "Worker Profile"}
-                  </h2>
-                  <p className="text-xs text-muted-foreground flex items-center gap-1.5 truncate">
-                    <Wrench className="w-3.5 h-3.5 text-primary shrink-0" />
-                    <span className="truncate">{user?.skill || "Add your trade skills"}</span>
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="rounded-2xl bg-muted/40 border border-border/50 p-2.5 flex items-center gap-2 min-w-0">
-                  <MapPin className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                  <span className="text-foreground truncate">
-                    {user?.location || "Set location"}
-                  </span>
-                </div>
-                <div className="rounded-2xl bg-muted/40 border border-border/50 p-2.5 flex items-center gap-2 min-w-0">
-                  <Phone className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                  <span className="text-foreground truncate tabular-nums">
-                    {user?.phone || "Add phone"}
-                  </span>
-                </div>
-              </div>
-
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  haptic(10);
-                  navigate("/worker/profile");
-                }}
-                className="w-full justify-between rounded-2xl h-11 font-medium"
-              >
-                <span>My Profile &amp; Mobile Number</span>
-                <ChevronRight className="w-4 h-4 text-muted-foreground" />
-              </Button>
-            </motion.section>
-          </div>
-        </div>
       </main>
 
       <WorkAssistantChat />

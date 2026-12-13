@@ -19,6 +19,7 @@ import WorkerGallery from "@/components/WorkerGallery";
 import { getCombinedSkillOptions, mergeCustomSkills, useSkillCategories } from "@/lib/skillCategories";
 import { parseWorkSkills, WorkSkillIcon } from "@/lib/workSymbols";
 import { extractWorkerPhoneInput } from "@/lib/workerPhone";
+import WorkerAndroidBottomNav from "@/components/worker/WorkerAndroidBottomNav";
 
 const parseSkills = parseWorkSkills;
 
@@ -183,7 +184,7 @@ const WorkerProfile = () => {
             </div>
           </div>
         </header>
-        <main className="max-w-2xl mx-auto p-4 space-y-4">
+        <main className="max-w-2xl mx-auto p-4 pb-24 space-y-4">
           {showSettings && (
             <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} className="glass-card rounded-2xl p-5 space-y-4">
               <h3 className="font-heading font-semibold text-foreground">{t("common.settings")}</h3>
@@ -288,6 +289,7 @@ const WorkerProfile = () => {
           </motion.div>
         </main>
         <WorkAssistantChat />
+        <WorkerAndroidBottomNav />
       </div>
     );
   }
@@ -305,7 +307,7 @@ const WorkerProfile = () => {
           </h1>
         </div>
       </header>
-      <main className="max-w-2xl mx-auto p-4">
+      <main className="max-w-2xl mx-auto p-4 pb-24">
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="glass-card rounded-2xl p-6 space-y-6">
           <div className="flex justify-center">
             <div className="relative">
@@ -410,6 +412,7 @@ const WorkerProfile = () => {
         </motion.div>
       </main>
       <WorkAssistantChat />
+      <WorkerAndroidBottomNav />
     </div>
   );
 };

@@ -1,6 +1,7 @@
 import { motion } from "framer-motion";
 import { CheckCircle2, Clock3, CircleSlash } from "lucide-react";
 import type { WorkerStatus } from "@/contexts/AuthContext";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { WORKER_STATUS_OPTIONS } from "@/lib/workerDashboardMetrics";
 import { haptic } from "@/lib/haptics";
 
@@ -31,10 +32,12 @@ export default function WorkerStatusSegmentedControl({
   value = "offline",
   onChange,
 }: WorkerStatusSegmentedControlProps) {
+  const { t } = useLanguage();
+
   return (
     <div
       role="radiogroup"
-      aria-label="Work availability status"
+      aria-label={t("dash.status")}
       className="grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-muted/80 border border-border/60"
     >
       {WORKER_STATUS_OPTIONS.map((option) => {
@@ -68,7 +71,7 @@ export default function WorkerStatusSegmentedControl({
               />
             )}
             <Icon className="w-4 h-4 relative z-10 shrink-0" />
-            <span className="relative z-10">{option.label}</span>
+            <span className="relative z-10">{t(`status.${option.value}`)}</span>
           </motion.button>
         );
       })}

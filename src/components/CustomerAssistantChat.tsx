@@ -1,10 +1,12 @@
 import { useState, useRef, useEffect } from "react";
 import { useAuth } from "@/contexts/AuthContext";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Bot, Send, X, Loader2 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
+import { normalizeBrandText } from "@/lib/brandText";
 
 type Msg = { role: "user" | "assistant"; content: string };
 
@@ -30,8 +32,17 @@ const KEYWORD_SKILL_MAP: Array<{ keywords: string[]; skill: string }> = [
   { keywords: ["car", "bike", "vehicle", "engine", "mechanic", "brake", "repair"], skill: "Mechanic" },
 ];
 
-function buildLocalCustomerReply(query: string, workers: AssistantWorker[]): string {
-  const q = query.toLowerCase();
+function buildLocalCustomerReply(
+  query: string,
+  workers: AssistantWorker[],
+  customerName?: string
+): string {
+  const q = query.trim().toLowerCase();
+  if (/^(hi|hello|hey|namaste|good\s*(morning|afternoon|evening))[\s!.,?]*$/i.test(q)) {
+    const greetingName = customerName ? ` ${customerName}` : "";
+    return `Hello${greetingName}! 😊 Welcome to KaarmikSetu.\n\nI'm here to help you find the right worker for any job you need. Whether it's a leaking pipe, a fan repair, or painting your house, I've got you covered!\n\n**How can I help you today?** Just tell me what work you need done.`;
+  }
+
   const matchedEntry = KEYWORD_SKILL_MAP.find((entry) =>
     entry.keywords.some((kw) => q.includes(kw))
   );
@@ -73,7 +84,7 @@ async function streamChat({
   if (!CHAT_URL) {
     const latestUserMsg = [...messages].reverse().find((m) => m.role === "user")?.content || "";
     const workers = Array.isArray(customerContext?.workers) ? (customerContext.workers as AssistantWorker[]) : [];
-    onDelta(buildLocalCustomerReply(latestUserMsg, workers));
+    onDelta(buildLocalCustomerReply(latestUserMsg, workers, customerContext?.name));
     onDone();
     return;
   }
@@ -148,6 +159,7 @@ interface CustomerAssistantChatProps {
 
 const CustomerAssistantChat = ({ workers }: CustomerAssistantChatProps) => {
   const { user } = useAuth();
+  const { t } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<Msg[]>([
     { role: "assistant", content: `Hi ${user?.name?.split(" ")[0] || "there"}! 👋 I'm your KaarmikSetu assistant. Tell me what work you need done — I'll help you find the right worker nearby!\n\nExamples:\n- "My fan is not working"\n- "Water leaking from pipe"\n- "Need a carpenter for furniture"` },
@@ -169,7 +181,7 @@ const CustomerAssistantChat = ({ workers }: CustomerAssistantChatProps) => {
 
     let assistantSoFar = "";
     const upsertAssistant = (chunk: string) => {
-      assistantSoFar += chunk;
+      assistantSoFar = normalizeBrandText(assistantSoFar + chunk);
       setMessages(prev => {
         const last = prev[prev.length - 1];
         if (last?.role === "assistant" && prev.length > 1 && prev[prev.length - 2]?.role === "user") {
@@ -225,9 +237,12 @@ const CustomerAssistantChat = ({ workers }: CustomerAssistantChatProps) => {
       <AnimatePresence>
         {!isOpen && (
           <motion.button
+            type="button"
+            aria-label="Open Find Worker Assistant"
             initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }}
+            whileTap={{ scale: 0.94 }}
             onClick={() => setIsOpen(true)}
-            className="fixed bottom-6 right-6 z-50 w-14 h-14 rounded-full gradient-primary text-primary-foreground shadow-lg flex items-center justify-center hover:shadow-xl transition-shadow"
+            className="fixed bottom-20 right-4 md:right-6 z-40 w-14 h-14 rounded-2xl md:rounded-full gradient-primary text-primary-foreground shadow-lg flex items-center justify-center hover:shadow-xl transition-shadow"
           >
             <Bot className="w-6 h-6" />
           </motion.button>
@@ -241,7 +256,7 @@ const CustomerAssistantChat = ({ workers }: CustomerAssistantChatProps) => {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
             transition={{ duration: 0.2 }}
-            className="fixed bottom-4 right-4 z-50 w-[calc(100vw-2rem)] sm:w-96 h-[500px] max-h-[80vh] bg-card border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+            className="fixed bottom-20 right-4 z-50 w-[calc(100vw-2rem)] sm:w-96 h-[480px] max-h-[76vh] bg-card border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden"
           >
             <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-card">
               <div className="flex items-center gap-2">
@@ -249,8 +264,8 @@ const CustomerAssistantChat = ({ workers }: CustomerAssistantChatProps) => {
                   <Bot className="w-4 h-4 text-primary-foreground" />
                 </div>
                 <div>
-                  <h3 className="font-heading font-semibold text-foreground text-sm">Find Worker Assistant</h3>
-                  <p className="text-[10px] text-green-500">Online • AI Powered</p>
+                  <h3 className="font-heading font-semibold text-foreground text-sm">{t("assistant.customerTitle")}</h3>
+                  <p className="text-[10px] text-green-500">{t("assistant.onlineStatus")}</p>
                 </div>
               </div>
               <Button variant="ghost" size="icon" onClick={() => setIsOpen(false)} className="h-8 w-8">
@@ -295,7 +310,7 @@ const CustomerAssistantChat = ({ workers }: CustomerAssistantChatProps) => {
                 <Input
                   value={input}
                   onChange={e => setInput(e.target.value)}
-                  placeholder="Describe your problem..."
+                  placeholder={t("assistant.customerPlaceholder")}
                   className="flex-1 rounded-full text-sm"
                   disabled={isLoading}
                 />
@@ -309,7 +324,7 @@ const CustomerAssistantChat = ({ workers }: CustomerAssistantChatProps) => {
                   {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                 </Button>
               </form>
-              <p className="text-[10px] text-muted-foreground text-center mt-1.5">AI responses may not always be accurate</p>
+              <p className="text-[10px] text-muted-foreground text-center mt-1.5">{t("assistant.disclaimer")}</p>
             </div>
           </motion.div>
         )}

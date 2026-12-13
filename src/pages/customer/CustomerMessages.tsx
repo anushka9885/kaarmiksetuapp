@@ -7,11 +7,27 @@ import { supabase } from "@/integrations/supabase/client";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { ArrowLeft, Send, CheckCheck, Search, Phone } from "lucide-react";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { ArrowLeft, Send, CheckCheck, Search, Phone, CheckCircle2, Star } from "lucide-react";
 import type { ChatMessage } from "@/contexts/RequestContext";
 import { getMessageSeenKey, markSeen } from "@/lib/unread";
 import { recordCallHistory, recordMessageHistory } from "@/lib/recentContacts";
 import { fetchAllMessagesForUser, subscribeFirestoreMessagesForUser } from "@/lib/firestoreMessages";
+import { addWorkHistoryEntry, rateWorkHistoryEntry } from "@/lib/workHistory";
+import {
+  encodeWorkCompletedMessage,
+  encodeWorkRatedMessage,
+  formatMessagePreview,
+  parseWorkStatusEvent,
+} from "@/lib/workStatusEvents";
 import { auth } from "@/lib/firebase";
 import { toast } from "sonner";
 
@@ -22,6 +38,7 @@ interface MessageContact {
   name: string;
   avatar?: string;
   skill?: string;
+  location?: string;
   phone?: string;
   lastMessage?: string;
   lastTimestamp?: number;
@@ -41,6 +58,10 @@ const CustomerMessages = () => {
   const [contacts, setContacts] = useState<MessageContact[]>([]);
   const [conversation, setConversation] = useState<ChatMessage[]>([]);
   const [sending, setSending] = useState(false);
+  const [completeDialogOpen, setCompleteDialogOpen] = useState(false);
+  const [completionRating, setCompletionRating] = useState(0);
+  const [completionReview, setCompletionReview] = useState("");
+  const [submittingCompletion, setSubmittingCompletion] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messageSeenKey = user?.id ? getMessageSeenKey("customer", user.id) : null;
 
@@ -67,6 +88,7 @@ const CustomerMessages = () => {
           name: w.name,
           avatar: w.avatar,
           skill: w.skill,
+          location: w.location,
           phone: w.phone,
         });
       }
@@ -77,10 +99,11 @@ const CustomerMessages = () => {
         if (!partnerId || partnerId === user.id) continue;
         const isIncoming = msg.senderId === partnerId;
         const ts = msg.timestamp.getTime();
+        const preview = formatMessagePreview(msg.text);
         const existing = contactMap.get(partnerId);
         if (existing) {
           if (!existing.lastTimestamp || ts > existing.lastTimestamp) {
-            existing.lastMessage = msg.text;
+            existing.lastMessage = preview;
             existing.lastTimestamp = ts;
           }
           if (isIncoming && msg.senderPhone && !existing.phone) existing.phone = msg.senderPhone;
@@ -92,7 +115,7 @@ const CustomerMessages = () => {
             name: (isIncoming && msg.senderName) || "Worker",
             phone: isIncoming ? msg.senderPhone : undefined,
             avatar: isIncoming ? msg.senderAvatar : undefined,
-            lastMessage: msg.text,
+            lastMessage: preview,
             lastTimestamp: ts,
           });
         }
@@ -211,17 +234,111 @@ const CustomerMessages = () => {
 
   const selectedContactData = contacts.find(c => c.id === selectedContact);
 
+  const handleCompleteAndRateFromChat = async () => {
+    if (!user?.id || !selectedContact || submittingCompletion) return;
+    setSubmittingCompletion(true);
+    try {
+      const workerInfo = selectedContactData || {
+        id: selectedContact,
+        name: "Worker",
+        skill: "General Work",
+        location: "",
+      };
+      const entry = addWorkHistoryEntry(
+        user.id,
+        {
+          id: workerInfo.id,
+          name: workerInfo.name,
+          avatar: workerInfo.avatar,
+          phone: workerInfo.phone,
+          skill: workerInfo.skill || "General Work",
+          location: workerInfo.location || "",
+        },
+        {
+          name: user.name,
+          avatar: user.avatar,
+          phone: user.phone,
+        }
+      );
+
+      const completedMsg = encodeWorkCompletedMessage({
+        entryId: entry.id,
+        workType: workerInfo.skill || "General Work",
+        location: workerInfo.location || "",
+      });
+
+      await sendMessage({
+        senderId: user.id,
+        receiverId: selectedContact,
+        text: completedMsg,
+        senderName: user.name,
+        senderPhone: user.phone,
+        senderAvatar: user.avatar,
+      });
+
+      let latestPreview = formatMessagePreview(completedMsg);
+
+      if (completionRating >= 1) {
+        rateWorkHistoryEntry(user.id, entry.id, completionRating, completionReview);
+        const ratedMsg = encodeWorkRatedMessage({
+          entryId: entry.id,
+          rating: completionRating,
+          review: completionReview,
+        });
+        await sendMessage({
+          senderId: user.id,
+          receiverId: selectedContact,
+          text: ratedMsg,
+          senderName: user.name,
+          senderPhone: user.phone,
+          senderAvatar: user.avatar,
+        });
+        latestPreview = formatMessagePreview(ratedMsg);
+      }
+
+      recordMessageHistory(user.id, selectedContact, latestPreview);
+      setContacts((prev) =>
+        prev.map((c) =>
+          c.id === selectedContact
+            ? { ...c, lastMessage: latestPreview, lastTimestamp: Date.now() }
+            : c
+        )
+      );
+
+      const msgs = await getMessagesForConversation(user.id, selectedContact);
+      if (msgs.length > 0) setConversation(msgs);
+
+      setCompleteDialogOpen(false);
+      setCompletionRating(0);
+      setCompletionReview("");
+      toast.success(
+        completionRating >= 1
+          ? "Work marked completed & rating sent to worker!"
+          : "Work marked as completed!"
+      );
+    } catch (err) {
+      console.error("Failed to mark work completed:", err);
+      toast.error("Could not update work status. Please try again.");
+    } finally {
+      setSubmittingCompletion(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-background flex flex-col h-screen">
       <header className="sticky top-0 z-30 bg-card/80 backdrop-blur-md border-b border-border px-4 py-3">
-        <div className="flex items-center justify-between gap-3 max-w-3xl mx-auto">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center justify-between gap-2 max-w-3xl mx-auto">
+          <div className="flex items-center gap-2.5 min-w-0">
             <Button variant="ghost" size="icon" onClick={() => selectedContact ? setSelectedContact(null) : navigate("/customer/dashboard")}>
               <ArrowLeft className="w-5 h-5" />
             </Button>
             {selectedContact ? (
-              <div className="flex items-center gap-3 min-w-0">
-                <Avatar className="w-9 h-9">
+              <button
+                type="button"
+                onClick={() => navigate(`/customer/worker/${selectedContact}`)}
+                className="flex items-center gap-2.5 min-w-0 text-left hover:opacity-85 transition-opacity"
+              >
+                <Avatar className="w-9 h-9 shrink-0">
                   {selectedContactData?.avatar ? <AvatarImage src={selectedContactData.avatar} /> : null}
                   <AvatarFallback className="gradient-primary text-primary-foreground">{selectedContactData?.name?.[0] || "W"}</AvatarFallback>
                 </Avatar>
@@ -229,39 +346,51 @@ const CustomerMessages = () => {
                   <p className="font-heading font-semibold text-foreground text-sm truncate">{selectedContactData?.name || "Worker"}</p>
                   <p className="text-xs text-muted-foreground truncate">{selectedContactData?.skill || "Direct message"}</p>
                 </div>
-              </div>
+              </button>
             ) : (
               <h1 className="font-heading font-bold text-foreground">{t("messages.title")}</h1>
             )}
           </div>
           {selectedContact && (
-            selectedContactData?.phone ? (
-              <Button size="sm" className="gap-1.5 bg-green-600 hover:bg-green-700 text-white shrink-0" asChild>
-                <a
-                  href={`tel:${selectedContactData.phone}`}
-                  onClick={() => {
-                    if (user?.id && selectedContactData) {
-                      recordCallHistory(user.id, {
-                        id: selectedContactData.id,
-                        name: selectedContactData.name,
-                        phone: selectedContactData.phone,
-                      });
-                    }
-                  }}
-                >
-                  <Phone className="w-4 h-4" /> Call
-                </a>
-              </Button>
-            ) : (
+            <div className="flex items-center gap-1.5 shrink-0">
               <Button
+                type="button"
                 size="sm"
                 variant="outline"
-                className="gap-1.5 text-muted-foreground shrink-0"
-                onClick={() => toast.info("Worker phone number is not available.")}
+                className="gap-1.5 border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10"
+                onClick={() => setCompleteDialogOpen(true)}
               >
-                <Phone className="w-4 h-4" /> Call
+                <CheckCircle2 className="w-4 h-4" />
+                <span className="hidden sm:inline">Mark Done</span>
               </Button>
-            )
+              {selectedContactData?.phone ? (
+                <Button size="sm" className="gap-1.5 bg-green-600 hover:bg-green-700 text-white shrink-0" asChild>
+                  <a
+                    href={`tel:${selectedContactData.phone}`}
+                    onClick={() => {
+                      if (user?.id && selectedContactData) {
+                        recordCallHistory(user.id, {
+                          id: selectedContactData.id,
+                          name: selectedContactData.name,
+                          phone: selectedContactData.phone,
+                        });
+                      }
+                    }}
+                  >
+                    <Phone className="w-4 h-4" /> Call
+                  </a>
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5 text-muted-foreground shrink-0"
+                  onClick={() => toast.info("Worker phone number is not available.")}
+                >
+                  <Phone className="w-4 h-4" /> Call
+                </Button>
+              )}
+            </div>
           )}
         </div>
       </header>
@@ -308,6 +437,24 @@ const CustomerMessages = () => {
               {conversation.map((m, idx) => {
                 const isMine = m.senderId === user?.id;
                 const showTime = idx === 0 || conversation[idx - 1]?.senderId !== m.senderId;
+                const statusEvent = parseWorkStatusEvent(m.text);
+                if (statusEvent) {
+                  return (
+                    <div key={m.id} className="flex justify-center my-2">
+                      <div className="inline-flex flex-col items-center gap-1 px-3.5 py-2 rounded-2xl bg-card border border-border shadow-sm text-xs text-foreground max-w-[85%] text-center">
+                        <div className="flex items-center gap-1.5 font-medium">
+                          {statusEvent.type === "completed" ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          ) : (
+                            <Star className="w-4 h-4 fill-warning text-warning shrink-0" />
+                          )}
+                          <span>{statusEvent.displayText}</span>
+                        </div>
+                        <span className="text-[10px] text-muted-foreground">{formatTime(m.timestamp)}</span>
+                      </div>
+                    </div>
+                  );
+                }
                 return (
                   <div key={m.id} className={`flex ${isMine ? "justify-end" : "justify-start"} ${showTime ? "mt-3" : "mt-0.5"}`}>
                     <div className={`max-w-[75%] px-3.5 py-2 rounded-2xl text-sm shadow-sm ${isMine ? "gradient-primary text-primary-foreground rounded-br-md" : "bg-card text-foreground rounded-bl-md border border-border"}`}>
@@ -350,6 +497,61 @@ const CustomerMessages = () => {
           </div>
         </>
       )}
+
+      <Dialog open={completeDialogOpen} onOpenChange={setCompleteDialogOpen}>
+        <DialogContent className="rounded-2xl max-w-md">
+          <DialogHeader>
+            <DialogTitle>Mark Work Completed</DialogTitle>
+            <DialogDescription>
+              Confirm completed work with {selectedContactData?.name || "this worker"} and optionally leave a rating.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-1">
+            <div>
+              <p className="text-sm font-medium text-foreground mb-2">Rating (optional)</p>
+              <div className="flex items-center gap-1.5" role="group" aria-label="Worker rating">
+                {[1, 2, 3, 4, 5].map((starValue) => (
+                  <button
+                    key={starValue}
+                    type="button"
+                    aria-label={`Rate ${starValue} star${starValue > 1 ? "s" : ""}`}
+                    onClick={() => setCompletionRating(starValue)}
+                    className="p-1 rounded-md hover:bg-muted transition-colors"
+                  >
+                    <Star
+                      className={`w-7 h-7 ${
+                        completionRating >= starValue
+                          ? "fill-warning text-warning"
+                          : "text-muted-foreground/35"
+                      }`}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+            <Textarea
+              placeholder="Share feedback about the work (optional)"
+              value={completionReview}
+              onChange={(e) => setCompletionReview(e.target.value)}
+              rows={3}
+            />
+          </div>
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setCompleteDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              className="gradient-primary text-primary-foreground gap-1.5"
+              onClick={() => void handleCompleteAndRateFromChat()}
+              disabled={submittingCompletion}
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              {completionRating >= 1 ? "Complete & Submit Rating" : "Mark Completed"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

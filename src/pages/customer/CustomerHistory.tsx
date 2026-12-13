@@ -29,6 +29,11 @@ import {
   type WorkHistoryEntry,
 } from "@/lib/workHistory";
 import { recordCallHistory } from "@/lib/recentContacts";
+import {
+  encodeWorkCompletedMessage,
+  encodeWorkRatedMessage,
+} from "@/lib/workStatusEvents";
+import CustomerAndroidBottomNav from "@/components/customer/CustomerAndroidBottomNav";
 
 const STATUS_LABEL: Record<string, string> = {
   pending: "Requested",
@@ -57,7 +62,7 @@ interface HistoryDisplayItem {
 
 const CustomerHistory = () => {
   const { user, getAllWorkers } = useAuth();
-  const { getRequestsForUser, completeRequest, rateRequest } = useRequests();
+  const { getRequestsForUser, completeRequest, rateRequest, sendMessage } = useRequests();
   const { t } = useLanguage();
   const navigate = useNavigate();
   const [items, setItems] = useState<HistoryDisplayItem[]>([]);
@@ -135,6 +140,24 @@ const CustomerHistory = () => {
       } else {
         await rateRequest(item.id, data.rating, data.review || "");
       }
+
+      if (user?.id) {
+        await sendMessage({
+          senderId: user.id,
+          receiverId: item.workerId,
+          text: encodeWorkRatedMessage({
+            entryId: item.id,
+            rating: data.rating,
+            review: data.review || "",
+          }),
+          senderName: user.name,
+          senderPhone: user.phone,
+          senderAvatar: user.avatar,
+        }).catch(() => {
+          // Rating already saved locally / remotely
+        });
+      }
+
       toast.success("Review submitted!");
       setRatingData((prev) => {
         const n = { ...prev };
@@ -148,10 +171,26 @@ const CustomerHistory = () => {
     }
   };
 
-  const handleComplete = async (id: string) => {
+  const handleComplete = async (item: HistoryDisplayItem) => {
     haptic([10, 30, 10]);
-    await completeRequest(id);
-    setShowSuccess(id);
+    await completeRequest(item.id);
+    if (user?.id) {
+      await sendMessage({
+        senderId: user.id,
+        receiverId: item.workerId,
+        text: encodeWorkCompletedMessage({
+          entryId: item.id,
+          workType: item.workType,
+          location: item.location,
+        }),
+        senderName: user.name,
+        senderPhone: user.phone,
+        senderAvatar: user.avatar,
+      }).catch(() => {
+        // Request already completed remotely
+      });
+    }
+    setShowSuccess(item.id);
     setTimeout(() => setShowSuccess(null), 1500);
     toast.success("Job marked as completed");
     loadHistory();
@@ -184,7 +223,7 @@ const CustomerHistory = () => {
           <h1 className="font-heading font-bold text-foreground">{t("history.title")}</h1>
         </div>
       </header>
-      <main className="max-w-2xl mx-auto p-4 space-y-4">
+      <main className="max-w-2xl mx-auto p-4 pb-24 space-y-4">
         {items.length === 0 ? (
           <div className="text-center py-16 px-4 text-muted-foreground">
             <CheckCircle2 className="w-10 h-10 mx-auto mb-3 opacity-30" />
@@ -313,7 +352,7 @@ const CustomerHistory = () => {
                         <Button
                           size="sm"
                           className="gradient-primary text-primary-foreground"
-                          onClick={() => handleComplete(item.id)}
+                          onClick={() => void handleComplete(item)}
                         >
                           Mark Complete
                         </Button>
@@ -441,10 +480,12 @@ const CustomerHistory = () => {
                     {item.status === "completed" && !item.rating && (
                       <div className="mt-3 space-y-3 p-3 rounded-xl bg-muted/50">
                         <p className="text-sm font-medium text-foreground">{t("history.rateWorker")}</p>
-                        <div className="flex gap-1">
+                        <div className="flex gap-1" role="group" aria-label={`Rate ${item.workerName}`}>
                           {[1, 2, 3, 4, 5].map((s) => (
                             <button
                               key={s}
+                              type="button"
+                              aria-label={`Rate ${s} star${s > 1 ? "s" : ""}`}
                               onClick={() =>
                                 setRatingData((prev) => ({
                                   ...prev,
@@ -514,6 +555,7 @@ const CustomerHistory = () => {
           })
         )}
       </main>
+      <CustomerAndroidBottomNav />
     </div>
   );
 };

@@ -102,6 +102,26 @@ service cloud.firestore {
         && (!('senderAvatar' in data) || (data.senderAvatar is string && data.senderAvatar.size() <= 500));
     }
 
+    function isValidUserNotification(data) {
+      return data.keys().hasAll(['id', 'userId', 'senderId', 'senderName', 'text', 'kind', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'senderId', 'senderName', 'text', 'kind', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && data.kind is string && data.kind.size() <= 16 && data.kind in ['message', 'completed', 'rated']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDeletedNotification(data) {
+      return data.keys().hasAll(['id', 'userId', 'deletedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'deletedAt'])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.deletedAt is timestamp;
+    }
+
     match /admins/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -187,6 +207,63 @@ service cloud.firestore {
           );
 
         allow delete: if isAdmin() || (isEmailVerified() && isValidId(userId) && isValidId(docId) && isOwner(userId));
+      }
+
+      match /notifications/{notificationId} {
+        allow get: if isValidId(userId) && isValidId(notificationId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && isSignedIn() && (
+          isAdmin() ||
+          (isOwner(userId) && resource.data.userId == request.auth.uid)
+        );
+
+        allow create: if isEmailVerified()
+          && isValidId(userId)
+          && isValidId(notificationId)
+          && isValidUserNotification(incoming())
+          && incoming().id == notificationId
+          && incoming().userId == userId
+          && incoming().createdAt == request.time
+          && (isOwner(userId) || incoming().senderId == request.auth.uid)
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if false;
+
+        allow delete: if isAdmin() || (
+          isEmailVerified()
+          && isValidId(userId)
+          && isValidId(notificationId)
+          && isOwner(userId)
+        );
+      }
+
+      match /deletedNotifications/{notificationId} {
+        allow get: if isValidId(userId) && isValidId(notificationId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && isSignedIn() && (
+          isAdmin() ||
+          (isOwner(userId) && resource.data.userId == request.auth.uid)
+        );
+
+        allow create: if isEmailVerified()
+          && isValidId(userId)
+          && isValidId(notificationId)
+          && isOwner(userId)
+          && isValidDeletedNotification(incoming())
+          && incoming().id == notificationId
+          && incoming().userId == request.auth.uid
+          && incoming().deletedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isEmailVerified()
+          && isValidId(userId)
+          && isValidId(notificationId)
+          && isOwner(userId)
+          && isValidDeletedNotification(incoming())
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().deletedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['deletedAt']);
+
+        allow delete: if isAdmin();
       }
     }
 

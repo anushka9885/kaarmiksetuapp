@@ -1,11 +1,12 @@
 import { useLocation, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Home, MessageSquare, Phone, Users, User } from "lucide-react";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { haptic } from "@/lib/haptics";
 
 interface WorkerAndroidBottomNavProps {
   unreadMessages?: number;
-  onOpenMessages: () => void;
+  onOpenMessages?: () => void;
 }
 
 export default function WorkerAndroidBottomNav({
@@ -14,25 +15,26 @@ export default function WorkerAndroidBottomNav({
 }: WorkerAndroidBottomNavProps) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const { t } = useLanguage();
 
   const items = [
-    { key: "home", label: "Home", path: "/worker/dashboard", icon: Home },
+    { key: "home", label: t("common.home"), path: "/worker/dashboard", icon: Home },
     {
       key: "messages",
-      label: "Messages",
+      label: t("common.messages"),
       path: "/worker/messages",
       icon: MessageSquare,
       badge: unreadMessages,
     },
-    { key: "calls", label: "Calls", path: "/worker/calls", icon: Phone },
-    { key: "contacts", label: "Contacts", path: "/worker/contacts", icon: Users },
-    { key: "profile", label: "Profile", path: "/worker/profile", icon: User },
+    { key: "calls", label: t("common.calls"), path: "/worker/calls", icon: Phone },
+    { key: "contacts", label: t("common.contactsShort"), path: "/worker/contacts", icon: Users },
+    { key: "profile", label: t("common.profile"), path: "/worker/profile", icon: User },
   ];
 
   return (
     <nav
       aria-label="Worker app navigation"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-card/95 backdrop-blur-lg border-t border-border/80 px-1.5"
+      className="fixed bottom-0 left-0 right-0 z-40 h-16 bg-card/95 backdrop-blur-lg border-t border-border/80 px-1.5"
     >
       <div className="grid grid-cols-5 h-full max-w-lg mx-auto items-center">
         {items.map((item) => {
@@ -46,7 +48,7 @@ export default function WorkerAndroidBottomNav({
               transition={{ duration: 0.12 }}
               onClick={() => {
                 haptic(10);
-                if (item.key === "messages") {
+                if (item.key === "messages" && onOpenMessages) {
                   onOpenMessages();
                 } else {
                   navigate(item.path);

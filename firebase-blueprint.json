@@ -183,6 +183,85 @@
         }
       },
       "required": ["id", "senderId", "receiverId", "text", "createdAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Persistent notification record stored under the recipient user for messages, work completions, and ratings.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique notification ID matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Recipient user UID matching parent userId.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "description": "Sender UID who triggered the notification.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Display name of the notification sender.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "text": {
+          "type": "string",
+          "description": "Notification preview body.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "kind": {
+          "type": "string",
+          "description": "Notification category.",
+          "enum": ["message", "completed", "rated"],
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["id", "userId", "senderId", "senderName", "text", "kind", "createdAt"]
+    },
+    "DeletedNotification": {
+      "title": "DeletedNotification",
+      "description": "Permanent deletion tombstone preventing deleted notifications from ever being restored from historical messages.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Deleted notification ID matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owner user UID matching parent userId.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deletedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server deletion timestamp."
+        }
+      },
+      "required": ["id", "userId", "deletedAt"]
     }
   },
   "firestore": {
@@ -201,6 +280,14 @@
     "/messages/{messageId}": {
       "schema": { "$ref": "#/entities/Message" },
       "description": "Direct chat messages readable only by sender, receiver, or admin."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Persistent user notifications readable and deletable strictly by the recipient user or admin."
+    },
+    "/users/{userId}/deletedNotifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/DeletedNotification" },
+      "description": "Permanent tombstones recording deleted notification IDs per user so deleted notifications are never restored."
     }
   }
 }

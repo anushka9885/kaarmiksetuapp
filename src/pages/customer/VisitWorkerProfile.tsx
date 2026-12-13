@@ -1,10 +1,12 @@
 import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth, type User as AppUser } from "@/contexts/AuthContext";
+import { useRequests } from "@/contexts/RequestContext";
 import { supabase } from "@/integrations/supabase/client";
 import { motion, AnimatePresence } from "framer-motion";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import {
   ArrowLeft, MapPin, Wrench, Star, MessageSquare, Phone, Heart,
   Share2, Briefcase, CheckCircle2, RotateCcw, History
@@ -21,7 +23,12 @@ import {
   addWorkHistoryEntry,
   getWorkerDirectCompletionCount,
   getWorkerDirectReviews,
+  rateWorkHistoryEntry,
 } from "@/lib/workHistory";
+import {
+  encodeWorkCompletedMessage,
+  encodeWorkRatedMessage,
+} from "@/lib/workStatusEvents";
 
 const VisitWorkerProfile = () => {
   const { workerId } = useParams();
@@ -29,6 +36,7 @@ const VisitWorkerProfile = () => {
   const [searchParams] = useSearchParams();
   const isRehire = searchParams.get("rehire") === "1";
   const { user, getAllWorkers } = useAuth();
+  const { sendMessage } = useRequests();
   const [worker, setWorker] = useState<AppUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [avgRating, setAvgRating] = useState<number | null>(null);
@@ -38,11 +46,20 @@ const VisitWorkerProfile = () => {
   const [savingLike, setSavingLike] = useState(false);
   const [markingCompleted, setMarkingCompleted] = useState(false);
   const [completedThisVisit, setCompletedThisVisit] = useState(false);
+  const [lastCompletedEntryId, setLastCompletedEntryId] = useState<string | null>(null);
+  const [inlineRating, setInlineRating] = useState(0);
+  const [inlineReview, setInlineReview] = useState("");
+  const [submittingRating, setSubmittingRating] = useState(false);
+  const [ratedThisVisit, setRatedThisVisit] = useState(false);
   const [showLikeAnim, setShowLikeAnim] = useState(false);
   const lastTap = useRef(0);
 
   useEffect(() => {
     setCompletedThisVisit(false);
+    setLastCompletedEntryId(null);
+    setInlineRating(0);
+    setInlineReview("");
+    setRatedThisVisit(false);
   }, [workerId]);
 
   useEffect(() => {
@@ -108,17 +125,77 @@ const VisitWorkerProfile = () => {
     }
   };
 
-  const handleMarkWorkCompleted = () => {
+  const handleMarkWorkCompleted = async () => {
     if (!user?.id || !worker?.id || markingCompleted) return;
     setMarkingCompleted(true);
     haptic([10, 30, 10]);
     try {
-      addWorkHistoryEntry(user.id, worker);
+      const entry = addWorkHistoryEntry(user.id, worker, {
+        name: user.name,
+        avatar: user.avatar,
+        phone: user.phone,
+      });
+      setLastCompletedEntryId(entry.id);
+      setInlineRating(0);
+      setInlineReview("");
+      setRatedThisVisit(false);
       setCompletedJobs((prev) => prev + 1);
       setCompletedThisVisit(true);
-      toast.success("Work marked as completed! Added to your History.");
+
+      await sendMessage({
+        senderId: user.id,
+        receiverId: worker.id,
+        text: encodeWorkCompletedMessage({
+          entryId: entry.id,
+          workType: worker.skill,
+          location: worker.location,
+        }),
+        senderName: user.name,
+        senderPhone: user.phone,
+        senderAvatar: user.avatar,
+      }).catch(() => {
+        // Local work history entry is already saved
+      });
+
+      toast.success("Work marked as completed! You can now rate this worker.");
     } finally {
       setMarkingCompleted(false);
+    }
+  };
+
+  const handleSubmitInlineRating = async () => {
+    if (!user?.id || !worker?.id || !lastCompletedEntryId || submittingRating) return;
+    if (inlineRating < 1) {
+      toast.error("Please select a star rating first");
+      return;
+    }
+    setSubmittingRating(true);
+    try {
+      rateWorkHistoryEntry(user.id, lastCompletedEntryId, inlineRating, inlineReview);
+
+      await sendMessage({
+        senderId: user.id,
+        receiverId: worker.id,
+        text: encodeWorkRatedMessage({
+          entryId: lastCompletedEntryId,
+          rating: inlineRating,
+          review: inlineReview,
+        }),
+        senderName: user.name,
+        senderPhone: user.phone,
+        senderAvatar: user.avatar,
+      }).catch(() => {
+        // Local rating is already saved
+      });
+
+      const prevTotal = (avgRating || 0) * reviewCount;
+      const nextCount = reviewCount + 1;
+      setAvgRating((prevTotal + inlineRating) / nextCount);
+      setReviewCount(nextCount);
+      setRatedThisVisit(true);
+      toast.success("Rating submitted! Shared with worker.");
+    } finally {
+      setSubmittingRating(false);
     }
   };
 
@@ -274,32 +351,93 @@ const VisitWorkerProfile = () => {
             </div>
 
             {completedThisVisit ? (
-              <div className="flex flex-col sm:flex-row gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="flex-1 gap-2 border-green-500/40 bg-green-500/10 text-green-700 dark:text-green-400 hover:bg-green-500/15"
-                  onClick={handleMarkWorkCompleted}
-                  disabled={markingCompleted}
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  Work Completed — Mark Again
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="gap-2"
-                  onClick={() => navigate("/customer/history")}
-                >
-                  <History className="w-4 h-4" /> View History
-                </Button>
+              <div className="space-y-3">
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="flex-1 gap-2 border-green-500/40 bg-green-500/10 text-green-700 dark:text-green-400 hover:bg-green-500/15"
+                    onClick={() => void handleMarkWorkCompleted()}
+                    disabled={markingCompleted}
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    Work Completed — Mark Again
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="gap-2"
+                    onClick={() => navigate("/customer/history")}
+                  >
+                    <History className="w-4 h-4" /> View History
+                  </Button>
+                </div>
+
+                {ratedThisVisit ? (
+                  <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      {Array.from({ length: 5 }).map((_, idx) => (
+                        <Star
+                          key={idx}
+                          className={`w-4 h-4 ${
+                            idx < inlineRating ? "fill-warning text-warning" : "text-muted-foreground/30"
+                          }`}
+                        />
+                      ))}
+                      <span className="text-xs font-medium text-foreground ml-1">
+                        Rated {inlineRating}/5
+                      </span>
+                    </div>
+                    <span className="text-xs text-muted-foreground">Sent to worker</span>
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-xl bg-muted/50 border border-border/70 space-y-3">
+                    <p className="text-sm font-medium text-foreground">
+                      Rate {worker.name}
+                    </p>
+                    <div className="flex items-center gap-1.5" role="group" aria-label="Star rating">
+                      {[1, 2, 3, 4, 5].map((starValue) => (
+                        <button
+                          key={starValue}
+                          type="button"
+                          aria-label={`Rate ${starValue} star${starValue > 1 ? "s" : ""}`}
+                          onClick={() => setInlineRating(starValue)}
+                          className="p-1 rounded-md hover:bg-muted transition-colors"
+                        >
+                          <Star
+                            className={`w-6 h-6 ${
+                              inlineRating >= starValue
+                                ? "fill-warning text-warning"
+                                : "text-muted-foreground/35"
+                            }`}
+                          />
+                        </button>
+                      ))}
+                    </div>
+                    <Textarea
+                      placeholder="Write a short review (optional)"
+                      value={inlineReview}
+                      onChange={(e) => setInlineReview(e.target.value)}
+                      rows={2}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="gradient-primary text-primary-foreground"
+                      onClick={() => void handleSubmitInlineRating()}
+                      disabled={submittingRating || inlineRating < 1}
+                    >
+                      Submit Rating
+                    </Button>
+                  </div>
+                )}
               </div>
             ) : (
               <Button
                 type="button"
                 variant="outline"
                 className="w-full gap-2 border-primary/30 hover:bg-primary/5"
-                onClick={handleMarkWorkCompleted}
+                onClick={() => void handleMarkWorkCompleted()}
                 disabled={markingCompleted}
               >
                 <CheckCircle2 className="w-4 h-4 text-primary" />

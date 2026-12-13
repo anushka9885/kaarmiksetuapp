@@ -5,6 +5,9 @@ const WORK_HISTORY_PREFIX = "ks.work_history.";
 export interface WorkHistoryEntry {
   id: string;
   customerId: string;
+  customerName?: string;
+  customerAvatar?: string;
+  customerPhone?: string;
   workerId: string;
   workerName: string;
   workerAvatar?: string;
@@ -54,14 +57,44 @@ export function getWorkHistory(customerId: string): WorkHistoryEntry[] {
   );
 }
 
+export function getWorkHistoryForWorker(workerId: string): WorkHistoryEntry[] {
+  if (typeof window === "undefined" || !workerId) return [];
+  const results: WorkHistoryEntry[] = [];
+  try {
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (!key || !key.startsWith(WORK_HISTORY_PREFIX)) continue;
+      const customerId = key.slice(WORK_HISTORY_PREFIX.length);
+      const entries = readWorkHistory(customerId);
+      for (const entry of entries) {
+        if (entry.workerId === workerId) {
+          results.push({
+            ...entry,
+            customerId: entry.customerId || customerId,
+          });
+        }
+      }
+    }
+  } catch {
+    return results;
+  }
+  return results.sort(
+    (a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime()
+  );
+}
+
 export function addWorkHistoryEntry(
   customerId: string,
-  worker: Pick<AppUser, "id" | "name" | "avatar" | "phone" | "skill" | "location">
+  worker: Pick<AppUser, "id" | "name" | "avatar" | "phone" | "skill" | "location">,
+  customer?: Partial<Pick<AppUser, "name" | "avatar" | "phone">>
 ): WorkHistoryEntry {
   const existing = readWorkHistory(customerId);
   const entry: WorkHistoryEntry = {
     id: `wh-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     customerId,
+    customerName: customer?.name?.trim() || undefined,
+    customerAvatar: customer?.avatar || undefined,
+    customerPhone: customer?.phone || undefined,
     workerId: worker.id,
     workerName: worker.name || "Worker",
     workerAvatar: worker.avatar,
@@ -95,41 +128,13 @@ export function rateWorkHistoryEntry(
 }
 
 export function getWorkerDirectCompletionCount(workerId: string): number {
-  if (typeof window === "undefined" || !workerId) return 0;
-  let total = 0;
-  try {
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const key = window.localStorage.key(i);
-      if (!key || !key.startsWith(WORK_HISTORY_PREFIX)) continue;
-      const customerId = key.slice(WORK_HISTORY_PREFIX.length);
-      const entries = readWorkHistory(customerId);
-      total += entries.filter((e) => e.workerId === workerId).length;
-    }
-  } catch {
-    return total;
-  }
-  return total;
+  return getWorkHistoryForWorker(workerId).length;
 }
 
 export function getWorkerDirectReviews(
   workerId: string
 ): Array<{ rating: number; review?: string }> {
-  if (typeof window === "undefined" || !workerId) return [];
-  const reviews: Array<{ rating: number; review?: string }> = [];
-  try {
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const key = window.localStorage.key(i);
-      if (!key || !key.startsWith(WORK_HISTORY_PREFIX)) continue;
-      const customerId = key.slice(WORK_HISTORY_PREFIX.length);
-      const entries = readWorkHistory(customerId);
-      for (const e of entries) {
-        if (e.workerId === workerId && typeof e.rating === "number" && e.rating > 0) {
-          reviews.push({ rating: e.rating, review: e.review });
-        }
-      }
-    }
-  } catch {
-    return reviews;
-  }
-  return reviews;
+  return getWorkHistoryForWorker(workerId)
+    .filter((e) => typeof e.rating === "number" && e.rating > 0)
+    .map((e) => ({ rating: e.rating as number, review: e.review }));
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth, type User as AppUser } from "@/contexts/AuthContext";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ArrowLeft, Heart, MapPin, MessageSquare, Phone } from "lucide-react";
@@ -9,11 +10,13 @@ import WorkerCardSkeleton from "@/components/WorkerCardSkeleton";
 import { getSavedWorkerIds, toggleSavedWorker } from "@/lib/savedWorkers";
 import { parseWorkSkills, WorkSkillIcon } from "@/lib/workSymbols";
 import { recordCallHistory } from "@/lib/recentContacts";
+import CustomerAndroidBottomNav from "@/components/customer/CustomerAndroidBottomNav";
 import { toast } from "sonner";
 
 export default function CustomerSavedWorkers() {
   const navigate = useNavigate();
   const { user, getAllWorkers } = useAuth();
+  const { t, tSkill } = useLanguage();
   const [workers, setWorkers] = useState<AppUser[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -48,10 +51,10 @@ export default function CustomerSavedWorkers() {
       <header className="sticky top-0 z-30 bg-card/80 backdrop-blur-md border-b border-border px-4 py-3">
         <div className="flex items-center gap-3 max-w-3xl mx-auto">
           <Button variant="ghost" size="icon" onClick={() => navigate(-1)}><ArrowLeft className="w-5 h-5" /></Button>
-          <h1 className="font-heading font-bold text-foreground flex items-center gap-2"><Heart className="w-5 h-5 text-primary" /> Liked Workers</h1>
+          <h1 className="font-heading font-bold text-foreground flex items-center gap-2"><Heart className="w-5 h-5 text-primary" /> {t("common.likedWorkers")}</h1>
         </div>
       </header>
-      <main className="max-w-3xl mx-auto p-4 space-y-3">
+      <main className="max-w-3xl mx-auto p-4 pb-24 space-y-3">
         {loading ? (
           <div className="grid sm:grid-cols-2 gap-4">
             {Array.from({ length: 4 }).map((_, i) => <WorkerCardSkeleton key={i} />)}
@@ -59,7 +62,7 @@ export default function CustomerSavedWorkers() {
         ) : workers.length === 0 ? (
           <div className="text-center py-16 text-muted-foreground">
             <Heart className="w-12 h-12 mx-auto mb-3 opacity-30" />
-            <p>No liked workers yet. Tap the ❤️ on a profile to like it.</p>
+            <p>{t("saved.empty")}</p>
           </div>
         ) : (
           <div className="grid sm:grid-cols-2 gap-4">
@@ -77,8 +80,10 @@ export default function CustomerSavedWorkers() {
                           <AvatarFallback className="gradient-primary text-primary-foreground">{w.name[0]}</AvatarFallback>
                         </Avatar>
                         <div className="min-w-0">
-                          <h4 className="font-medium text-foreground truncate">{w.name}</h4>
-                          <p className="text-xs text-muted-foreground capitalize">{w.status || "offline"}</p>
+                          <h4 className="font-medium text-foreground truncate">
+                            {w.name && w.name !== "Worker" ? w.name : t("common.worker")}
+                          </h4>
+                          <p className="text-xs text-muted-foreground">{t(`status.${w.status || "offline"}`)}</p>
                         </div>
                       </div>
                       <Button
@@ -96,7 +101,7 @@ export default function CustomerSavedWorkers() {
                         {skills.map(s => (
                           <span key={s} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary/10 text-primary text-xs font-medium">
                             <WorkSkillIcon skill={s} className="w-3 h-3 shrink-0" />
-                            <span>{s}</span>
+                            <span>{tSkill(s)}</span>
                           </span>
                         ))}
                       </div>
@@ -114,7 +119,7 @@ export default function CustomerSavedWorkers() {
                         navigate(`/customer/messages?user=${w.id}`);
                       }}
                     >
-                      <MessageSquare className="w-3.5 h-3.5" /> Message
+                      <MessageSquare className="w-3.5 h-3.5" /> {t("common.message")}
                     </Button>
                     {w.phone ? (
                       <Button
@@ -135,7 +140,7 @@ export default function CustomerSavedWorkers() {
                             }
                           }}
                         >
-                          <Phone className="w-3.5 h-3.5" /> Call
+                          <Phone className="w-3.5 h-3.5" /> {t("common.call")}
                         </a>
                       </Button>
                     ) : (
@@ -145,10 +150,10 @@ export default function CustomerSavedWorkers() {
                         className="flex-1 gap-1.5 text-muted-foreground"
                         onClick={(e) => {
                           e.stopPropagation();
-                          toast.info("Worker phone number is not available.");
+                          toast.info(t("dash.workerPhoneUnavailable"));
                         }}
                       >
-                        <Phone className="w-3.5 h-3.5" /> Call
+                        <Phone className="w-3.5 h-3.5" /> {t("common.call")}
                       </Button>
                     )}
                   </div>
@@ -158,6 +163,7 @@ export default function CustomerSavedWorkers() {
           </div>
         )}
       </main>
+      <CustomerAndroidBottomNav />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { User as AppUser } from "@/contexts/AuthContext";
+import { formatMessagePreview } from "@/lib/workStatusEvents";
 
 const CALL_HISTORY_PREFIX = "ks.call_history.";
 const MSG_HISTORY_PREFIX = "ks.msg_history.";
@@ -198,7 +199,7 @@ export async function getRecentContacts(
     agg.hasMessage = true;
     if (!agg.lastMessageAt || msg.timestamp > agg.lastMessageAt) {
       agg.lastMessageAt = msg.timestamp;
-      agg.lastMessageText = msg.text;
+      agg.lastMessageText = formatMessagePreview(msg.text);
     }
   }
 
@@ -211,7 +212,7 @@ export async function getRecentContacts(
     agg.hasMessage = true;
     if (!agg.lastMessageAt || ts > agg.lastMessageAt) {
       agg.lastMessageAt = ts;
-      agg.lastMessageText = msg.text;
+      agg.lastMessageText = formatMessagePreview(msg.text);
     }
   }
 

@@ -1,3 +1,5 @@
+import { formatMessagePreview } from "@/lib/workStatusEvents";
+
 export interface WorkerMessageLike {
   id?: string;
   senderId: string;
@@ -13,6 +15,14 @@ export interface WorkerRequestLike {
   customerId: string;
   customerName?: string;
   status: string;
+}
+
+export interface WorkerHistoryContactLike {
+  customerId: string;
+  customerName?: string;
+  customerPhone?: string;
+  customerAvatar?: string;
+  completedAt?: string;
 }
 
 export interface PublicProfileLike {
@@ -71,6 +81,7 @@ export function buildWorkerContactsFromData(params: {
   workerId: string;
   requests?: WorkerRequestLike[];
   messages: WorkerMessageLike[];
+  workHistory?: WorkerHistoryContactLike[];
   publicProfiles?: PublicProfileLike[];
   connectedProfiles?: ConnectedProfileLike[];
   connectedPhones?: Record<string, string>;
@@ -80,6 +91,7 @@ export function buildWorkerContactsFromData(params: {
     workerId,
     requests = [],
     messages,
+    workHistory = [],
     publicProfiles = [],
     connectedProfiles = [],
     connectedPhones = {},
@@ -100,16 +112,39 @@ export function buildWorkerContactsFromData(params: {
     }
   }
 
+  for (const h of workHistory) {
+    if (!h.customerId || h.customerId === workerId) continue;
+    const completedTs = h.completedAt ? new Date(h.completedAt).getTime() : 0;
+    const existing = contactMap.get(h.customerId);
+    if (existing) {
+      existing.name = resolvePreferredCustomerName(existing.name, h.customerName);
+      if (h.customerPhone && !existing.phone) existing.phone = h.customerPhone;
+      if (h.customerAvatar && !existing.avatar) existing.avatar = h.customerAvatar;
+      if (Number.isFinite(completedTs) && completedTs > (existing.lastTimestamp || 0)) {
+        existing.lastTimestamp = completedTs;
+      }
+    } else {
+      contactMap.set(h.customerId, {
+        id: h.customerId,
+        name: resolvePreferredCustomerName(undefined, h.customerName),
+        phone: h.customerPhone,
+        avatar: h.customerAvatar,
+        lastTimestamp: Number.isFinite(completedTs) && completedTs > 0 ? completedTs : undefined,
+      });
+    }
+  }
+
   for (const msg of messages) {
     const partnerId = msg.senderId === workerId ? msg.receiverId : msg.senderId;
     if (!partnerId || partnerId === workerId) continue;
     const isIncoming = msg.senderId === partnerId;
     const ts = Number.isFinite(msg.ts) ? msg.ts : 0;
+    const preview = formatMessagePreview(msg.text);
     const existing = contactMap.get(partnerId);
 
     if (existing) {
       if (ts > 0 && (!existing.lastTimestamp || ts > existing.lastTimestamp)) {
-        existing.lastMessage = msg.text;
+        existing.lastMessage = preview;
         existing.lastTimestamp = ts;
       }
       if (isIncoming) {
@@ -123,7 +158,7 @@ export function buildWorkerContactsFromData(params: {
         name: isIncoming ? resolvePreferredCustomerName(undefined, msg.senderName) : "Customer",
         phone: isIncoming ? msg.senderPhone : undefined,
         avatar: isIncoming ? msg.senderAvatar : undefined,
-        lastMessage: msg.text,
+        lastMessage: preview,
         lastTimestamp: ts > 0 ? ts : undefined,
       });
     }
@@ -224,7 +259,7 @@ export function buildWorkerRecentMessagesFromData(params: {
       senderId: m.senderId,
       senderName: resolvePreferredCustomerName(nameMap.get(m.senderId), m.senderName),
       senderPhone: phoneMap.get(m.senderId) || m.senderPhone,
-      text: m.text,
+      text: formatMessagePreview(m.text),
       timestamp: new Date(m.ts),
       isRead: false,
     });

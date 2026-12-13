@@ -1,10 +1,12 @@
 import { useState, useRef, useEffect } from "react";
 import { useAuth } from "@/contexts/AuthContext";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Bot, Send, X, Loader2 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
+import { normalizeBrandText } from "@/lib/brandText";
 
 type Msg = { role: "user" | "assistant"; content: string };
 
@@ -102,6 +104,7 @@ async function streamChat({
 
 const WorkAssistantChat = () => {
   const { user } = useAuth();
+  const { t } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<Msg[]>([
     { role: "assistant", content: `Hi ${user?.name?.split(" ")[0] || "there"}! 👋 I'm your AI work assistant. Ask me anything about your work — tips, pricing, safety, customer handling, or growing your business!` },
@@ -123,7 +126,7 @@ const WorkAssistantChat = () => {
 
     let assistantSoFar = "";
     const upsertAssistant = (chunk: string) => {
-      assistantSoFar += chunk;
+      assistantSoFar = normalizeBrandText(assistantSoFar + chunk);
       setMessages(prev => {
         const last = prev[prev.length - 1];
         if (last?.role === "assistant" && prev.length > 1 && prev[prev.length - 2]?.role === "user") {
@@ -177,7 +180,7 @@ const WorkAssistantChat = () => {
             initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }}
             whileTap={{ scale: 0.94 }}
             onClick={() => setIsOpen(true)}
-            className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-40 w-14 h-14 rounded-2xl md:rounded-full gradient-primary text-primary-foreground shadow-lg flex items-center justify-center hover:shadow-xl transition-shadow"
+            className="fixed bottom-20 right-4 md:right-6 z-40 w-14 h-14 rounded-2xl md:rounded-full gradient-primary text-primary-foreground shadow-lg flex items-center justify-center hover:shadow-xl transition-shadow"
           >
             <Bot className="w-6 h-6" />
           </motion.button>
@@ -191,7 +194,7 @@ const WorkAssistantChat = () => {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
             transition={{ duration: 0.2 }}
-            className="fixed bottom-20 md:bottom-4 right-4 z-50 w-[calc(100vw-2rem)] sm:w-96 h-[480px] max-h-[76vh] bg-card border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+            className="fixed bottom-20 right-4 z-50 w-[calc(100vw-2rem)] sm:w-96 h-[480px] max-h-[76vh] bg-card border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden"
           >
             {/* Header */}
             <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-card">
@@ -200,8 +203,8 @@ const WorkAssistantChat = () => {
                   <Bot className="w-4 h-4 text-primary-foreground" />
                 </div>
                 <div>
-                  <h3 className="font-heading font-semibold text-foreground text-sm">Work Assistant</h3>
-                  <p className="text-[10px] text-green-500">Online • AI Powered</p>
+                  <h3 className="font-heading font-semibold text-foreground text-sm">{t("assistant.workerTitle")}</h3>
+                  <p className="text-[10px] text-green-500">{t("assistant.onlineStatus")}</p>
                 </div>
               </div>
               <Button variant="ghost" size="icon" onClick={() => setIsOpen(false)} className="h-8 w-8">
@@ -248,7 +251,7 @@ const WorkAssistantChat = () => {
                 <Input
                   value={input}
                   onChange={e => setInput(e.target.value)}
-                  placeholder="Ask about your work..."
+                  placeholder={t("assistant.workerPlaceholder")}
                   className="flex-1 rounded-full text-sm"
                   disabled={isLoading}
                 />
@@ -262,7 +265,7 @@ const WorkAssistantChat = () => {
                   {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                 </Button>
               </form>
-              <p className="text-[10px] text-muted-foreground text-center mt-1.5">AI responses may not always be accurate</p>
+              <p className="text-[10px] text-muted-foreground text-center mt-1.5">{t("assistant.disclaimer")}</p>
             </div>
           </motion.div>
         )}

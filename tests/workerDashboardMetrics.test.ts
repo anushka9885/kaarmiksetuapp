@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   computeWorkerDashboardMetrics,
   getWorkerStatusOption,
+  WORKER_SIDEBAR_NAV_ITEMS,
   WORKER_STATUS_OPTIONS,
 } from "../src/lib/workerDashboardMetrics";
 import type { JobRequest } from "../src/contexts/RequestContext";
@@ -69,4 +70,12 @@ test("getWorkerStatusOption maps all valid statuses and falls back to offline", 
   assert.equal(getWorkerStatusOption("busy").label, "Busy");
   assert.equal(getWorkerStatusOption("offline").label, "Offline");
   assert.equal(getWorkerStatusOption(undefined).value, "offline");
+});
+
+test("WORKER_SIDEBAR_NAV_ITEMS includes settings and omits messages, calls, and profile", () => {
+  const paths = WORKER_SIDEBAR_NAV_ITEMS.map((item) => item.path);
+  assert.ok(paths.includes("/worker/settings"));
+  assert.ok(!paths.includes("/worker/messages"));
+  assert.ok(!paths.includes("/worker/calls"));
+  assert.ok(!paths.includes("/worker/profile"));
 });

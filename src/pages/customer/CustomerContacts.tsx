@@ -12,6 +12,7 @@ import {
   recordCallHistory,
   type RecentContact,
 } from "@/lib/recentContacts";
+import CustomerAndroidBottomNav from "@/components/customer/CustomerAndroidBottomNav";
 
 const formatRecentTime = (timestamp: number) => {
   if (!timestamp) return "";
@@ -90,7 +91,7 @@ const CustomerContacts = () => {
           <h1 className="font-heading font-bold text-foreground">{t("contacts.title")}</h1>
         </div>
       </header>
-      <main className="max-w-2xl mx-auto p-4 space-y-2">
+      <main className="max-w-2xl mx-auto p-4 pb-24 space-y-2">
         {loading ? (
           <p className="text-center text-muted-foreground py-16">{t("common.loading")}</p>
         ) : contacts.length === 0 ? (
@@ -200,6 +201,7 @@ const CustomerContacts = () => {
           })
         )}
       </main>
+      <CustomerAndroidBottomNav />
     </div>
   );
 };
