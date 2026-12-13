@@ -95,7 +95,8 @@ const Signin = () => {
 
         <GoogleAuthButton mode="signin" disabled={isLoading} />
 
-        <div className="flex justify-center text-sm mt-4">
+        <div className="flex items-center justify-between text-sm mt-4 gap-2">
+          <Link to="/auth/forgot-password" className="text-muted-foreground hover:text-primary hover:underline">{t("auth.forgot")}</Link>
           <Link to="/auth/signup" className="text-primary font-medium hover:underline">{t("auth.createAccount")}</Link>
         </div>
         </motion.div>
