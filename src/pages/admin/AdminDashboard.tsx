@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { collection, doc, getDoc, getDocs, limit, query } from "firebase/firestore";
 import { supabase } from "@/integrations/supabase/client";
+import { auth, db } from "@/lib/firebase";
+import { checkCurrentUserIsAdmin } from "@/lib/adminService";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { Button } from "@/components/ui/button";
@@ -60,6 +63,17 @@ interface JobRow {
   worker_name?: string;
 }
 
+interface ReportRow {
+  id: string;
+  reason: string | null;
+  details: string | null;
+  created_at: string;
+  customer_id: string;
+  worker_id: string;
+  customer_name?: string;
+  worker_name?: string;
+}
+
 const DEFAULT_CATEGORIES = DEFAULT_SKILL_CATEGORIES;
 const ONLINE_THRESHOLD_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -74,7 +88,7 @@ export default function AdminDashboard() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [users, setUsers] = useState<ProfileRow[]>([]);
   const [jobs, setJobs] = useState<JobRow[]>([]);
-  const [reports, setReports] = useState<any[]>([]);
+  const [reports, setReports] = useState<ReportRow[]>([]);
 
   const [tab, setTab] = useState("overview");
 
@@ -100,14 +114,25 @@ export default function AdminDashboard() {
   const [notifyOnNewJob, setNotifyOnNewJob] = useState(() => localStorage.getItem("ks.admin.notify.newJob") !== "false");
 
   useEffect(() => {
+    let active = true;
     const check = async () => {
-      if (!user?.id) return;
-      const { data } = await supabase.rpc("has_role", { _user_id: user.id, _role: "admin" });
-      setIsAdmin(!!data);
-      if (data) await loadAll();
-      setLoading(false);
+      if (!user?.id) {
+        if (active) {
+          setIsAdmin(false);
+          setLoading(false);
+        }
+        return;
+      }
+      const allowed = await checkCurrentUserIsAdmin(user.id);
+      if (!active) return;
+      setIsAdmin(allowed);
+      if (allowed) await loadAll();
+      if (active) setLoading(false);
     };
     check();
+    return () => {
+      active = false;
+    };
   }, [user?.id]);
 
   const loadAll = async () => {
@@ -117,9 +142,55 @@ export default function AdminDashboard() {
       supabase.from("job_requests").select("id, work_type, status, rating, review, created_at, updated_at, customer_id, worker_id").order("updated_at", { ascending: false }),
       supabase.from("job_reports").select("*").order("created_at", { ascending: false }),
     ]);
-    if (statsRes.data) setStats(statsRes.data as unknown as Stats);
-    const profiles = (usersRes.data || []) as ProfileRow[];
+
+    const profileMap = new Map<string, ProfileRow>();
+    for (const p of (usersRes.data || []) as ProfileRow[]) {
+      profileMap.set(p.user_id, p);
+    }
+
+    // Merge live Firestore users when authenticated via Firebase Admin session
+    if (auth.currentUser) {
+      try {
+        const snap = await getDocs(query(collection(db, "users"), limit(100)));
+        await Promise.all(
+          snap.docs.map(async (docSnap) => {
+            const data = docSnap.data() as Record<string, unknown>;
+            const uid = docSnap.id;
+            let email = "";
+            try {
+              const contactSnap = await getDoc(doc(db, "users", uid, "private", "contact"));
+              if (contactSnap.exists()) {
+                const contactData = contactSnap.data() as Record<string, unknown>;
+                if (typeof contactData.email === "string") email = contactData.email;
+              }
+            } catch {
+              // Ignore if contact subdocument is absent
+            }
+            const createdRaw = data.createdAt as { toDate?: () => Date } | undefined;
+            const updatedRaw = data.updatedAt as { toDate?: () => Date } | undefined;
+            const createdIso = createdRaw?.toDate ? createdRaw.toDate().toISOString() : new Date().toISOString();
+            const updatedIso = updatedRaw?.toDate ? updatedRaw.toDate().toISOString() : createdIso;
+            const existing = profileMap.get(uid);
+            profileMap.set(uid, {
+              user_id: uid,
+              name: typeof data.name === "string" && data.name ? data.name : existing?.name || "User",
+              email: email || existing?.email || "",
+              role: typeof data.role === "string" ? data.role : existing?.role || "customer",
+              avatar_url: typeof data.avatarUrl === "string" ? data.avatarUrl : existing?.avatar_url ?? null,
+              blocked: existing?.blocked ?? false,
+              created_at: existing?.created_at || createdIso,
+              last_seen: existing?.last_seen || updatedIso,
+            });
+          })
+        );
+      } catch (err) {
+        console.warn("Could not load Firestore users for admin view:", err);
+      }
+    }
+
+    const profiles = Array.from(profileMap.values());
     setUsers(profiles);
+
     const nameMap = new Map(profiles.map(p => [p.user_id, p.name]));
     const enrichedJobs: JobRow[] = (jobsRes.data || []).map(j => ({
       ...j,
@@ -127,12 +198,34 @@ export default function AdminDashboard() {
       worker_name: nameMap.get(j.worker_id) || "Unknown",
     }));
     setJobs(enrichedJobs);
-    const enrichedReports = ((reportsRes.data as any[]) || []).map(r => ({
+
+    const rawReports = (reportsRes.data as ReportRow[] | null) || [];
+    const enrichedReports: ReportRow[] = rawReports.map(r => ({
       ...r,
       customer_name: nameMap.get(r.customer_id) || "Unknown",
       worker_name: nameMap.get(r.worker_id) || "Unknown",
     }));
     setReports(enrichedReports);
+
+    const rpcStats = statsRes.data as unknown as Stats | null;
+    if (rpcStats) {
+      setStats({
+        ...rpcStats,
+        total_users: Math.max(rpcStats.total_users, profiles.length),
+        total_workers: Math.max(rpcStats.total_workers, profiles.filter(p => p.role === "worker").length),
+        total_customers: Math.max(rpcStats.total_customers, profiles.filter(p => p.role === "customer").length),
+      });
+    } else {
+      setStats({
+        total_users: profiles.length,
+        active_users: profiles.filter(p => !p.blocked).length,
+        total_workers: profiles.filter(p => p.role === "worker").length,
+        total_customers: profiles.filter(p => p.role === "customer").length,
+        jobs_completed: enrichedJobs.filter(j => j.status === "completed").length,
+        jobs_pending: enrichedJobs.filter(j => j.status === "pending").length,
+        jobs_active: enrichedJobs.filter(j => j.status === "accepted" || j.status === "in_progress").length,
+      });
+    }
   };
 
   const blockUser = async (uid: string, blocked: boolean) => {
@@ -270,7 +363,7 @@ export default function AdminDashboard() {
         <div className="flex items-center justify-between max-w-5xl mx-auto">
           <h1 className="font-heading font-bold text-foreground">Admin Dashboard</h1>
           <div className="flex items-center gap-1">
-            <Button variant="ghost" size="icon" onClick={toggleTheme} title="Toggle theme">
+            <Button variant="ghost" size="icon" onClick={toggleTheme} title="Toggle theme" aria-label="Toggle theme">
               {theme === "light" ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
             </Button>
             <Button variant="ghost" size="sm" onClick={() => logout()} className="gap-2">
@@ -379,12 +472,12 @@ export default function AdminDashboard() {
                       <p className="text-xs text-muted-foreground truncate">{u.email}</p>
                       <p className="text-[11px] text-muted-foreground">{online ? "Online now" : `Last active ${formatLastSeen(u.last_seen)}`}</p>
                     </div>
-                    <Button size="icon" variant="ghost" onClick={() => blockUser(u.user_id, u.blocked)} title={u.blocked ? "Unblock" : "Disable user"}>
+                    <Button size="icon" variant="ghost" onClick={() => blockUser(u.user_id, u.blocked)} title={u.blocked ? "Unblock" : "Disable user"} aria-label={u.blocked ? `Unblock ${u.name}` : `Disable ${u.name}`}>
                       <Ban className={`w-4 h-4 ${u.blocked ? "text-destructive" : "text-muted-foreground"}`} />
                     </Button>
                     <AlertDialog>
                       <AlertDialogTrigger asChild>
-                        <Button size="icon" variant="ghost"><Trash2 className="w-4 h-4 text-destructive" /></Button>
+                        <Button size="icon" variant="ghost" aria-label={`Delete ${u.name}`}><Trash2 className="w-4 h-4 text-destructive" /></Button>
                       </AlertDialogTrigger>
                       <AlertDialogContent>
                         <AlertDialogHeader>

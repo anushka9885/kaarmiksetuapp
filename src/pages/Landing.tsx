@@ -2,9 +2,10 @@ import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { supabase } from "@/integrations/supabase/client";
+import { checkCurrentUserIsAdmin } from "@/lib/adminService";
+import { resolvePostAuthRoute } from "@/lib/adminAuth";
 import { motion } from "framer-motion";
-import { Search, ArrowRight } from "lucide-react";
+import { Search, ArrowRight, ShieldCheck } from "lucide-react";
 import LanguageSelector from "@/components/LanguageSelector";
 import InstallPWA from "@/components/InstallPWA";
 import Footer from "@/components/Footer";
@@ -19,9 +20,8 @@ const Landing = () => {
   useEffect(() => {
     if (!loading && isAuthenticated && user) {
       (async () => {
-        const { data: isAdmin } = await supabase.rpc("has_role", { _user_id: user.id, _role: "admin" });
-        const target = isAdmin ? "/admin/dashboard"
-          : user.role === "worker" ? "/worker/dashboard" : "/customer/dashboard";
+        const isAdmin = await checkCurrentUserIsAdmin(user.id);
+        const target = resolvePostAuthRoute({ isAdmin, userRole: user.role });
         navigate(target, { replace: true });
       })();
     }
@@ -108,6 +108,20 @@ const Landing = () => {
             <ArrowRight className="w-5 h-5 mx-auto text-accent group-hover:translate-x-1 transition-transform" />
           </button>
         </motion.div>
+      </div>
+
+      <div className="mt-6">
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedRole(null);
+            navigate("/auth/signin");
+          }}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-primary transition-colors cursor-pointer"
+        >
+          <ShieldCheck className="w-3.5 h-3.5" />
+          <span>Admin Sign In</span>
+        </button>
       </div>
       
       <div className="absolute bottom-0 w-full">

@@ -1,7 +1,8 @@
 import { useState, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
-import { supabase } from "@/integrations/supabase/client";
+import { checkCurrentUserIsAdmin } from "@/lib/adminService";
+import { resolvePostAuthRoute } from "@/lib/adminAuth";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { motion } from "framer-motion";
 import { Input } from "@/components/ui/input";
@@ -25,7 +26,7 @@ const Signin = () => {
   useEffect(() => {
     if (isAuthenticated && user) {
       (async () => {
-        const { data: isAdmin } = await supabase.rpc("has_role", { _user_id: user.id, _role: "admin" });
+        const isAdmin = await checkCurrentUserIsAdmin(user.id);
         if (isAdmin) {
           navigate("/admin/dashboard", { replace: true });
           return;
@@ -36,7 +37,7 @@ const Signin = () => {
           toast.error(`This account is not a ${expectedLabel} account. Please use the correct login option.`);
           return;
         }
-        navigate(user.role === "worker" ? "/worker/dashboard" : "/customer/dashboard", { replace: true });
+        navigate(resolvePostAuthRoute({ isAdmin: false, userRole: user.role }), { replace: true });
       })();
     }
   }, [isAuthenticated, user, navigate, selectedRole, logout]);

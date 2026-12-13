@@ -1,3 +1,5 @@
+import { isDesignatedAdminEmail } from "@/lib/adminAuth";
+
 type Row = Record<string, unknown>;
 
 interface MockAuthUser {
@@ -42,6 +44,24 @@ function genId(): string {
     return crypto.randomUUID();
   }
   return `id-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function ensureDesignatedAdminRole(db: MockDbState, userId: string, email: string): void {
+  if (!isDesignatedAdminEmail(email)) return;
+  const alreadyAdmin = db.user_roles.some((r) => r.user_id === userId && r.role === "admin");
+  if (!alreadyAdmin) {
+    db.user_roles.push({
+      id: genId(),
+      user_id: userId,
+      role: "admin",
+      created_at: nowIso(),
+    });
+  }
+}
+
+function isMockAdmin(db: MockDbState, userId: string | undefined): boolean {
+  if (!userId) return false;
+  return db.user_roles.some((r) => r.user_id === userId && r.role === "admin");
 }
 
 function createSeedState(): MockDbState {
@@ -277,6 +297,7 @@ export function syncFirebaseUserToMockDb(params: {
     }
   }
 
+  ensureDesignatedAdminRole(db, userId, cleanEmail || existingUser.email);
   writeDb(db);
   writeSession({
     access_token: `firebase-bridge-${userId}`,
@@ -615,6 +636,8 @@ export function createMockSupabaseClient() {
         if (prof?.blocked) {
           return { data: { user: null, session: null }, error: { message: "This account has been blocked" } };
         }
+        ensureDesignatedAdminRole(db, found.id, found.email);
+        writeDb(db);
         const session: MockSession = {
           access_token: `mock-token-${found.id}`,
           user: { id: found.id, email: found.email, user_metadata: found.user_metadata },
@@ -675,6 +698,7 @@ export function createMockSupabaseClient() {
             updated_at: ts,
           });
         }
+        ensureDesignatedAdminRole(db, userId, email);
         writeDb(db);
 
         const session: MockSession = {
@@ -739,6 +763,8 @@ export function createMockSupabaseClient() {
           if (prof?.blocked) {
             return { data: { provider, url: null }, error: { message: "This account has been blocked" } };
           }
+          ensureDesignatedAdminRole(db, existing.id, existing.email);
+          writeDb(db);
           const session: MockSession = {
             access_token: `mock-google-token-${existing.id}`,
             user: { id: existing.id, email: existing.email, user_metadata: existing.user_metadata },
@@ -795,6 +821,7 @@ export function createMockSupabaseClient() {
             updated_at: ts,
           });
         }
+        ensureDesignatedAdminRole(db, userId, rawEmail);
         writeDb(db);
 
         const session: MockSession = {
@@ -930,6 +957,9 @@ export function createMockSupabaseClient() {
           return { data: prof?.phone || fallbackPhone || null, error: null };
         }
         case "admin_get_stats": {
+          if (!isMockAdmin(db, currentUserId)) {
+            return { data: null, error: { message: "Only admins can view stats" } };
+          }
           const workers = db.profiles.filter((p) => p.role === "worker").length;
           const customers = db.profiles.filter((p) => p.role === "customer").length;
           return {
@@ -946,6 +976,9 @@ export function createMockSupabaseClient() {
           };
         }
         case "admin_block_user": {
+          if (!isMockAdmin(db, currentUserId)) {
+            return { data: null, error: { message: "Only admins can block users" } };
+          }
           const prof = db.profiles.find((p) => p.user_id === args._user_id);
           if (prof) {
             prof.blocked = !!args._blocked;
@@ -954,6 +987,9 @@ export function createMockSupabaseClient() {
           return { data: null, error: null };
         }
         case "admin_delete_user": {
+          if (!isMockAdmin(db, currentUserId)) {
+            return { data: null, error: { message: "Only admins can delete users" } };
+          }
           const uid = String(args._user_id || "");
           db.users = db.users.filter((u) => u.id !== uid);
           db.profiles = db.profiles.filter((p) => p.user_id !== uid);

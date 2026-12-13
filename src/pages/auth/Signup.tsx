@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { checkCurrentUserIsAdmin } from "@/lib/adminService";
+import { resolvePostAuthRoute } from "@/lib/adminAuth";
 import { motion } from "framer-motion";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -30,13 +32,20 @@ const Signup = () => {
 
   useEffect(() => {
     if (isAuthenticated && user) {
-      if (selectedRole && user.role !== selectedRole) {
-        logout();
-        const expectedLabel = selectedRole === "worker" ? "worker" : "customer";
-        toast.error(`This account is not a ${expectedLabel} account. Please use the correct login option.`);
-        return;
-      }
-      navigate(user.role === "worker" ? "/worker/dashboard" : "/customer/dashboard", { replace: true });
+      (async () => {
+        const isAdmin = await checkCurrentUserIsAdmin(user.id);
+        if (isAdmin) {
+          navigate("/admin/dashboard", { replace: true });
+          return;
+        }
+        if (selectedRole && user.role !== selectedRole) {
+          logout();
+          const expectedLabel = selectedRole === "worker" ? "worker" : "customer";
+          toast.error(`This account is not a ${expectedLabel} account. Please use the correct login option.`);
+          return;
+        }
+        navigate(resolvePostAuthRoute({ isAdmin: false, userRole: user.role }), { replace: true });
+      })();
     }
   }, [isAuthenticated, user, navigate, selectedRole, logout]);
 
