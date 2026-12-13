@@ -8,22 +8,11 @@ import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
 import { normalizeBrandText } from "@/lib/brandText";
 
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "@/integrations/supabase/client";
+
 type Msg = { role: "user" | "assistant"; content: string };
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
-const CHAT_URL = SUPABASE_URL ? `${SUPABASE_URL}/functions/v1/work-assistant` : null;
-
-function buildLocalWorkerReply(query: string, workerContext: { name?: string; skill?: string; location?: string }): string {
-  const q = query.toLowerCase();
-  if (q.includes("profile") || q.includes("skill") || q.includes("job") || q.includes("customer")) {
-    return `To get more customers:\n- Keep your status set to **Available** on your dashboard.\n- Add all your skills (including custom skills) and location in **My Profile**.\n- Reply promptly in **Messages** when customers reach out.`;
-  }
-  if (q.includes("price") || q.includes("rate") || q.includes("charge") || q.includes("pay")) {
-    return `When quoting a job, clarify whether materials are included, share an estimated time range, and confirm total cost with the customer in **Messages** before starting.`;
-  }
-  const skillNote = workerContext?.skill ? ` as a **${workerContext.skill}**` : "";
-  return `Thanks for asking${skillNote}! Keep your profile details updated, stay marked **Available** when ready for work, and check **Messages** regularly for customer inquiries.`;
-}
+const CHAT_URL = `${SUPABASE_URL}/functions/v1/work-assistant`;
 
 async function streamChat({
   messages, workerContext, onDelta, onDone, onError,
@@ -31,17 +20,12 @@ async function streamChat({
   messages: Msg[]; workerContext: { name?: string; skill?: string; experience?: number; location?: string };
   onDelta: (text: string) => void; onDone: () => void; onError: (msg: string) => void;
 }) {
-  if (!CHAT_URL) {
-    const latestUserMsg = [...messages].reverse().find((m) => m.role === "user")?.content || "";
-    onDelta(buildLocalWorkerReply(latestUserMsg, workerContext || {}));
-    onDone();
-    return;
-  }
   const resp = await fetch(CHAT_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
+      apikey: SUPABASE_PUBLISHABLE_KEY,
+      Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
     },
     body: JSON.stringify({ messages, workerContext }),
   });
@@ -102,6 +86,16 @@ async function streamChat({
   onDone();
 }
 
+function renderBoldParts(text: string) {
+  const parts = text.split(/(\*\*.*?\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
 const WorkAssistantChat = () => {
   const { user } = useAuth();
   const { t } = useLanguage();
@@ -156,17 +150,24 @@ const WorkAssistantChat = () => {
 
   const renderContent = (text: string) => {
     return text.split("\n").map((line, i) => {
-      let processed = line.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-      if (processed.startsWith("- ") || processed.startsWith("* ")) {
-        processed = `<span class="text-primary">•</span> ${processed.slice(2)}`;
+      if (line === "") return <p key={i} className="h-2" />;
+      if (line.startsWith("- ") || line.startsWith("* ")) {
+        return (
+          <p key={i}>
+            <span className="text-primary">•</span> {renderBoldParts(line.slice(2))}
+          </p>
+        );
       }
-      const numMatch = processed.match(/^(\d+)\.\s/);
+      const numMatch = line.match(/^(\d+)\.\s/);
       if (numMatch) {
-        processed = `<span class="text-primary font-semibold">${numMatch[1]}.</span> ${processed.slice(numMatch[0].length)}`;
+        return (
+          <p key={i}>
+            <span className="text-primary font-semibold">{numMatch[1]}.</span>{" "}
+            {renderBoldParts(line.slice(numMatch[0].length))}
+          </p>
+        );
       }
-      return (
-        <p key={i} className={`${line === "" ? "h-2" : ""}`} dangerouslySetInnerHTML={{ __html: processed }} />
-      );
+      return <p key={i}>{renderBoldParts(line)}</p>;
     });
   };
 

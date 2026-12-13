@@ -8,10 +8,11 @@ import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
 import { normalizeBrandText } from "@/lib/brandText";
 
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "@/integrations/supabase/client";
+
 type Msg = { role: "user" | "assistant"; content: string };
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
-const CHAT_URL = SUPABASE_URL ? `${SUPABASE_URL}/functions/v1/customer-assistant` : null;
+const CHAT_URL = `${SUPABASE_URL}/functions/v1/customer-assistant`;
 
 interface AssistantWorker {
   name?: string;
@@ -19,54 +20,6 @@ interface AssistantWorker {
   location?: string;
   status?: string;
   experience?: number;
-}
-
-const KEYWORD_SKILL_MAP: Array<{ keywords: string[]; skill: string }> = [
-  { keywords: ["pipe", "tap", "leak", "plumb", "water", "sink", "bathroom", "drain"], skill: "Plumber" },
-  { keywords: ["fan", "light", "wire", "switch", "electric", "power", "inverter", "socket"], skill: "Electrician" },
-  { keywords: ["wood", "door", "furniture", "table", "chair", "cabinet", "carpent"], skill: "Carpenter" },
-  { keywords: ["clean", "wash", "sanitize", "housekeeping", "sweep", "mop"], skill: "Cleaner" },
-  { keywords: ["paint", "wall", "color", "whitewash"], skill: "Painter" },
-  { keywords: ["mason", "brick", "cement", "tile", "plaster", "floor"], skill: "Mason" },
-  { keywords: ["ac", "air condition", "cooling", "fridge", "refrigerator"], skill: "AC Repair" },
-  { keywords: ["car", "bike", "vehicle", "engine", "mechanic", "brake", "repair"], skill: "Mechanic" },
-];
-
-function buildLocalCustomerReply(
-  query: string,
-  workers: AssistantWorker[],
-  customerName?: string
-): string {
-  const q = query.trim().toLowerCase();
-  if (/^(hi|hello|hey|namaste|good\s*(morning|afternoon|evening))[\s!.,?]*$/i.test(q)) {
-    const greetingName = customerName ? ` ${customerName}` : "";
-    return `Hello${greetingName}! 😊 Welcome to KaarmikSetu.\n\nI'm here to help you find the right worker for any job you need. Whether it's a leaking pipe, a fan repair, or painting your house, I've got you covered!\n\n**How can I help you today?** Just tell me what work you need done.`;
-  }
-
-  const matchedEntry = KEYWORD_SKILL_MAP.find((entry) =>
-    entry.keywords.some((kw) => q.includes(kw))
-  );
-  const targetSkill = matchedEntry?.skill;
-
-  const matching = workers.filter((w) => {
-    const skillText = (w.skill || "").toLowerCase();
-    const locText = (w.location || "").toLowerCase();
-    if (targetSkill && skillText.includes(targetSkill.toLowerCase())) return true;
-    return q.split(/\s+/).some((word) => word.length > 2 && (skillText.includes(word) || locText.includes(word)));
-  });
-
-  if (matching.length > 0) {
-    const top = matching.slice(0, 3);
-    const listText = top
-      .map(
-        (w, i) =>
-          `${i + 1}. **${w.name || "Worker"}** — ${w.skill || "Worker"}${w.location ? ` in ${w.location}` : ""} (${w.status || "available"})`
-      )
-      .join("\n");
-    return `Here are workers who can help${targetSkill ? ` with **${targetSkill}**` : ""}:\n${listText}\n\nTap any worker card on your dashboard to **Message** or **Call** them directly.`;
-  }
-
-  return `You can search by work (like **Plumber**, **Electrician**, **Carpenter**, **Painter**, **Mason**, **AC Repair**, or **Cleaner**) in the Search Workers box on your dashboard, then tap **Message** or **Call** directly on a worker's card.`;
 }
 
 interface CustomerContextPayload {
@@ -81,18 +34,12 @@ async function streamChat({
   messages: Msg[]; customerContext: CustomerContextPayload;
   onDelta: (text: string) => void; onDone: () => void; onError: (msg: string) => void;
 }) {
-  if (!CHAT_URL) {
-    const latestUserMsg = [...messages].reverse().find((m) => m.role === "user")?.content || "";
-    const workers = Array.isArray(customerContext?.workers) ? (customerContext.workers as AssistantWorker[]) : [];
-    onDelta(buildLocalCustomerReply(latestUserMsg, workers, customerContext?.name));
-    onDone();
-    return;
-  }
   const resp = await fetch(CHAT_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
+      apikey: SUPABASE_PUBLISHABLE_KEY,
+      Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
     },
     body: JSON.stringify({ messages, customerContext }),
   });
@@ -151,6 +98,16 @@ async function streamChat({
   }
 
   onDone();
+}
+
+function renderBoldParts(text: string) {
+  const parts = text.split(/(\*\*.*?\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    return <span key={idx}>{part}</span>;
+  });
 }
 
 interface CustomerAssistantChatProps {
@@ -218,17 +175,24 @@ const CustomerAssistantChat = ({ workers }: CustomerAssistantChatProps) => {
 
   const renderContent = (text: string) => {
     return text.split("\n").map((line, i) => {
-      let processed = line.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-      if (processed.startsWith("- ") || processed.startsWith("* ")) {
-        processed = `<span class="text-primary">•</span> ${processed.slice(2)}`;
+      if (line === "") return <p key={i} className="h-2" />;
+      if (line.startsWith("- ") || line.startsWith("* ")) {
+        return (
+          <p key={i}>
+            <span className="text-primary">•</span> {renderBoldParts(line.slice(2))}
+          </p>
+        );
       }
-      const numMatch = processed.match(/^(\d+)\.\s/);
+      const numMatch = line.match(/^(\d+)\.\s/);
       if (numMatch) {
-        processed = `<span class="text-primary font-semibold">${numMatch[1]}.</span> ${processed.slice(numMatch[0].length)}`;
+        return (
+          <p key={i}>
+            <span className="text-primary font-semibold">{numMatch[1]}.</span>{" "}
+            {renderBoldParts(line.slice(numMatch[0].length))}
+          </p>
+        );
       }
-      return (
-        <p key={i} className={`${line === "" ? "h-2" : ""}`} dangerouslySetInnerHTML={{ __html: processed }} />
-      );
+      return <p key={i}>{renderBoldParts(line)}</p>;
     });
   };
 
